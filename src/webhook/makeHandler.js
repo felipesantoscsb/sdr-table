@@ -6,16 +6,8 @@ import { generateFirstContact } from '../ai/anthropic.js';
 import { sendMessage, notifyManualHandoffBatch, notifySDR } from '../zapi/sender.js';
 import { garantirLeadCaptacaoNoHub, verificarElegibilidadeContatoSdr, bloqueioDefinitivoSdr } from '../hub/client.js';
 
-function dentroDoHorario() {
-  const agora = new Date();
-  const brasilia = new Date(agora.toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
-  const diaSemana = brasilia.getDay();
-  const hora = brasilia.getHours();
-  const fimDeSemana = diaSemana === 0 || diaSemana === 6;
-  if (fimDeSemana) return hora >= 8 && hora < 17;
-  return hora >= 8 && hora < 21;
-}
 
+import { dentroDoHorario } from '../horario.js';
 function normalizeLead(body) {
   return {
     nome:             body['Nome']              || body['nome']             || 'Lead',

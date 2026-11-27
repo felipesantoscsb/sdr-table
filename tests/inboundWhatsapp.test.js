@@ -543,7 +543,8 @@ test('fora da janela, a conversa termina o lance que comecou', async () => {
   // caia na fila ate as 8h: o agente abria a conversa as 22h e sumia no meio.
   const fonte = ler('src/webhook/zapiInboundHandler.js');
   assert.match(fonte, /const CARENCIA_MIN = 30;/);
-  assert.match(fonte, /if \(!dentroDoHorario\(\) && !await emCarencia\(phone\)\)/);
+  // Desde 27/11/2026 a resposta sai 24h; a carência volta a valer com SDR_RESPOSTA_24H=false.
+  assert.match(fonte, /if \(!podeResponderAgora\(\) && !await emCarencia\(phone\)\)/);
   // Estado ilegivel nao pode virar silencio: a janela decide sozinha.
   assert.match(fonte, /\} catch \{[\s\S]{0,140}return false;/);
   // A carencia e contada da NOSSA ultima resposta, nao da mensagem dela.
@@ -556,10 +557,10 @@ test('a entrada nova nao passa por gate de horario', async () => {
   // Regra do Felipe, 20/10/2026: quem acabou de clicar recebe resposta na hora,
   // qualquer que seja. So o seguimento respeita a janela.
   const fonte = ler('src/webhook/zapiInboundHandler.js');
-  const gates = (fonte.match(/!dentroDoHorario\(\)/g) || []).length;
+  const gates = (fonte.match(/!podeResponderAgora\(\)|!dentroDoHorario\(\)/g) || []).length;
   assert.equal(gates, 2, 'o gate vive so no ramo de conversa viva, com e sem carencia');
   const secao2 = fonte.slice(fonte.indexOf('── 2. Entrada nova'));
-  assert.ok(!/dentroDoHorario/.test(secao2), 'entrada nova ganhou gate de horario');
+  assert.ok(!/dentroDoHorario|podeResponderAgora/.test(secao2), 'entrada nova ganhou gate de horario');
 });
 
 test('o nome vai para o Hub assim que aparece, nao so no handoff', async () => {

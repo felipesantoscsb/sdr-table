@@ -5,6 +5,7 @@ import { safeSet, safeDel } from '../redis.js';
 import { sendOfficialTemplate } from '../whatsappOfficial/sender.js';
 import { registrarTemplateWhatsApp } from '../hub/client.js';
 
+import { dentroDoHorario } from '../horario.js';
 const PENDING_DOSSIE_TTL = 24 * 60 * 60; // 24h — cobre fora-de-horário
 
 const DELAY_MS = 15 * 60 * 1000;
@@ -56,14 +57,6 @@ function parseRespostas(raw) {
   return [];
 }
 
-function dentroDoHorario() {
-  const brasilia = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
-  const dia = brasilia.getDay();
-  const hora = brasilia.getHours();
-  const fds = dia === 0 || dia === 6;
-  if (fds) return hora >= 8 && hora < 17;
-  return hora >= 8 && hora < 21;
-}
 
 function msAteAbertura() {
   const brasilia = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));

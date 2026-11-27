@@ -19,18 +19,10 @@ import crypto from 'crypto';
 import { getParticipant, handleCampanhaReply } from '../campanha/handler.js';
 import { config } from '../../config/index.js';
 
+import { dentroDoHorario, podeResponderAgora } from '../horario.js';
 // Frase que ativa leads pós-quiz via WhatsApp direto
 const FRASE_QUIZ = 'oi! fiz o quiz da table clinic e quero saber mais sobre os programas de acompanhamento';
 
-function dentroDoHorario() {
-  const agora = new Date();
-  const brasilia = new Date(agora.toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
-  const diaSemana = brasilia.getDay();
-  const hora = brasilia.getHours();
-  const fimDeSemana = diaSemana === 0 || diaSemana === 6;
-  if (fimDeSemana) return hora >= 8 && hora < 17;
-  return hora >= 8 && hora < 21;
-}
 
 export async function handleZapiMessage(req, res) {
   res.status(200).json({ ok: true });
@@ -170,7 +162,9 @@ export async function handleZapiMessage(req, res) {
       return;
     }
 
-    if (!dentroDoHorario()) {
+    // Resposta a quem escreveu sai 24h (horario.js); o que o SDR inicia
+    // sozinho continua na janela.
+    if (!podeResponderAgora()) {
       console.log(`⏰ Fora do horário — enfileirando mensagem de ${phone}`);
       await enqueueMessage(phone, messageText);
       return;

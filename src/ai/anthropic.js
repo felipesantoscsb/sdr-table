@@ -5,6 +5,7 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { config } from '../../config/index.js';
+import { contextoHorario } from '../horario.js';
 import {
   anthropicText,
   manualReviewFallback,
@@ -521,7 +522,7 @@ redflag for true. Não inclua markdown nem comentários fora do JSON.`;
       system,
       messages: [
         ...messages,
-        { role: 'user', content: contextPrompt + retryInstruction }
+        { role: 'user', content: contextPrompt + contextoHorario() + retryInstruction }
       ],
     });
 
@@ -923,6 +924,7 @@ function contextoInbound({ origem, qualificacao, disponibilidade, nome, mensagen
       ? 'ATENÇÃO: esta conversa foi iniciada por uma PESSOA da equipe, não por você. NÃO se apresente de novo e NÃO dê boas-vindas. Continue de onde ela parou, como se fosse a mesma conversa.'
       : '',
     'Devolva o estado CUMULATIVO: tudo o que você já sabe, não só o que apareceu agora.',
+    contextoHorario(),
   ].filter(Boolean).join('\n');
 }
 

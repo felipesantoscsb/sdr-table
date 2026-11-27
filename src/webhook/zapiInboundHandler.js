@@ -39,6 +39,7 @@ import { audioDoPayload, transcrever, transcricaoDisponivel, PEDIDO_DE_TEXTO } f
 import { jaProcessada, registrarEntrada, travarAbertura, destravarAbertura } from '../inbound/guardas.js';
 import { notifyInbound } from '../zapi/sender.js';
 
+import { dentroDoHorario, podeResponderAgora } from '../horario.js';
 const HUB_OPS_URL = process.env.ZAPI_INBOUND_FALLBACK_URL
   || 'https://crm.tableclinic.com.br/webhook/zapi/ops';
 // O Hub só confere o segredo se ele estiver configurado lá. Se estiver, o
@@ -84,13 +85,6 @@ async function emCarencia(phone) {
   }
 }
 
-function dentroDoHorario() {
-  const brasilia = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
-  const dia = brasilia.getDay();
-  const hora = brasilia.getHours();
-  if (dia === 0 || dia === 6) return hora >= 8 && hora < 17;
-  return hora >= 8 && hora < 21;
-}
 
 /** Repassa ao Hub o que não é conversa do inbound. Nunca lança. */
 async function repassarParaOHub(body) {
@@ -236,13 +230,16 @@ export async function handleZapiInbound(req, res) {
       // minutos termina o lance que começou. Enquanto ela responder, a gente
       // responde; quando esfriar, cai na fila. Se ela sustentar a conversa,
       // é exatamente a conversa que a gente quer.
-      if (!dentroDoHorario() && !await emCarencia(phone)) {
+      //
+      // Desde 27/11/2026 a resposta sai 24h (SDR_RESPOSTA_24H, horario.js);
+      // a carência só volta a valer se a liberação for desligada.
+      if (!podeResponderAgora() && !await emCarencia(phone)) {
         registrarDecisao('enfileirado_fora_horario');
       console.log(`⏰ [zapi-inbound] fora do horário — enfileirando ${phone}`);
         await enqueueMessage(phone, texto);
         return;
       }
-      if (!dentroDoHorario()) registrarDecisao('carencia_fora_horario');
+      if (!dentroDoHorario()) registrarDecisao(podeResponderAgora() ? 'resposta_fora_horario' : 'carencia_fora_horario');
 
       registrarDecisao('conversa_em_andamento');
       aggregate(phone, texto, processarInbound, `inbound:${phone}`);

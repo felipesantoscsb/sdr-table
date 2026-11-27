@@ -7,6 +7,7 @@ import {
 } from './hub/client.js';
 import { normalizePhone, isBlocked } from './conversation/store.js';
 
+import { dentroDoHorario } from './horario.js';
 const CHECK_INTERVAL_MS = 60 * 1000;
 const CADENCE_TTL_SEC = 7 * 24 * 60 * 60;
 const LOCK_TTL_SEC = 10 * 60;
@@ -85,14 +86,6 @@ function quizScore(lead = {}) {
   return Math.min(score, 100);
 }
 
-function dentroDoHorario() {
-  const brasilia = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
-  const dia = brasilia.getDay();
-  const hora = brasilia.getHours();
-  const fds = dia === 0 || dia === 6;
-  if (fds) return hora >= 8 && hora < 17;
-  return hora >= 8 && hora < 21;
-}
 
 function pendingKey(phone, stepIndex) {
   return `pending_quiz_cadence:${phone}:${stepIndex}`;
