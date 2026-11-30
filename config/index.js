@@ -12,7 +12,7 @@ export const config = {
 
   anthropic: {
     apiKey: required('ANTHROPIC_API_KEY'),
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
   },
 
   zapi: {

@@ -84,7 +84,7 @@ const INSTRUCAO_POR_TOQUE = {
 export async function generateOfertaMessage(dados = {}) {
   const toque = Number(dados.toque) || 0;
   const resposta = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 900,
     system: OFERTA_PROMPT,
     messages: [{ role: 'user', content: `
@@ -118,7 +118,7 @@ export async function generateOfertaReply({ dados = {}, historico = [], mensagem
   }
 
   const resposta = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 1200,
     system: OFERTA_PROMPT,
     messages: [
@@ -162,7 +162,7 @@ Responda no formato JSON definido.` },
  */
 export async function generateConfirmacaoMessage({ nome, quando, nutri, jornadaUrl }) {
   const resposta = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 400,
     system: CONFIRMACAO_PROMPT,
     messages: [{ role: 'user', content: `
@@ -193,7 +193,7 @@ aparecer. Nao descreva o conteudo, so convide a dar uma olhada.` : ''}` }],
  */
 export async function generateConfirmacaoReply({ nome, quando, nutri, historico = [], mensagem }) {
   const resposta = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 600,
     system: CONFIRMACAO_PROMPT,
     messages: [
@@ -258,7 +258,7 @@ alimentação. É um fio de conexão, não um resumo.` : 'Ela não passou pelo q
 Regras da mensagem: curta, calorosa, uma pergunta só, sem parecer robô. ${temPix ? 'Inclua o link do checkout e o pix copia-e-cola.' : 'Inclua o link do checkout e pergunte se ficou alguma dúvida.'}`;
 
   const response = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 800,
     system: RECUPERACAO_PROMPT,
     messages: [{ role: 'user', content: userPrompt }],
@@ -295,7 +295,7 @@ detalhar o que ela contou), e fazer UMA pergunta aberta sobre como ela está ago
 Curta, calorosa, sem cobrança e sem mencionar que ela "não fechou".`;
 
   const response = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 600,
     system: REATIVACAO_PROMPT,
     messages: [{ role: 'user', content: userPrompt }],
@@ -333,7 +333,7 @@ Data: ${new Date().toISOString()}
 Responda APENAS em JSON válido. Sem texto antes ou depois. Sem blocos de código.`;
 
   const response = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 2500,
     system: SYSTEM_PROMPT,
     messages: [{ role: 'user', content: userPrompt }],
@@ -411,7 +411,7 @@ REGRAS OBRIGATÓRIAS para o "leadMessage" desta retomada:
 Responda APENAS em JSON válido. Sem texto antes ou depois. Sem blocos de código.`;
 
   const response = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 2500,
     system: SYSTEM_PROMPT,
     messages: [{ role: 'user', content: userPrompt }],
@@ -517,7 +517,7 @@ o objeto JSON COMPLETO e preencha leadMessage com texto não vazio, exceto se
 redflag for true. Não inclua markdown nem comentários fora do JSON.`;
 
     const response = await client.messages.create({
-      model: 'claude-sonnet-4-5',
+      model: 'claude-sonnet-4-6',
       max_tokens: 1000,
       system,
       messages: [
@@ -564,7 +564,7 @@ Responda em texto corrido, máximo 6 linhas. Inclua:
 3. Como abordar o agendamento com ela`;
 
   const response = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 400,
     messages: [{ role: 'user', content: prompt }],
   });
@@ -580,7 +580,7 @@ export async function generateConsultivo(pergunta, historico = []) {
   ];
 
   const response = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 1000,
     system: CONSULTIVO_PROMPT,
     messages,
@@ -608,7 +608,7 @@ ${input}
 Gere o conteúdo personalizado conforme as instruções. Responda APENAS em JSON válido, sem texto antes ou depois, sem blocos de código.`;
 
   const response = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 4000,
     system: ARQUITETO_PROMPT,
     messages: [{ role: 'user', content: prompt }],
@@ -650,7 +650,7 @@ ${respostasTexto || 'não informado'}
 Gere a personalização para essa lead. Responda APENAS em JSON válido, sem texto antes ou depois, sem blocos de código.`;
 
   const response = await client.messages.create({
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     max_tokens: 800,
     system: DOSSIE_PROMPT,
     messages: [{ role: 'user', content: prompt }],
@@ -700,7 +700,7 @@ export async function classifyCampaignIntent(text) {
 
   try {
     const response = await client.messages.create({
-      model: 'claude-sonnet-4-5',
+      model: 'claude-sonnet-4-6',
       max_tokens: 50,
       system:
         'Você classifica a resposta de um lead a um convite para uma lista VIP (abertura de vagas para acompanhamento nutricional pago). ' +
