@@ -13,10 +13,10 @@ function evidencePayload(leadData,history){return {name:leadData.nome||leadData.
 export async function createEvelynJourney({phone,leadData,history}){
  const evidence=evidencePayload(leadData,history);const baseline=buildRadarBaseline(evidence,'sdr_context');
  const system=`Você organiza uma Jornada Evelyn comercial e personalizada. Use somente fatos do JSON. Não diagnostique, não atribua causas, não explique fisiologia, não afirme por que tratamentos falharam, não prometa resultado e nunca diga que Evelyn já avaliou o caso. Escreva em português brasileiro natural, sem travessão. Apresente uma transformação relevante e ambiciosa para 90 dias, compatível com um acompanhamento premium semanal, sempre como objetivo concreto e não como garantia. Não venda quantidade de consultas nem tecnologia. Retorne JSON estrito com: name, opening, moment_title, moment, attention, transformations (3 objetos: today_title,today,goal_title,goal), phases (4 objetos: period,title,text), why_evelyn, evelyn_fit, lia_intro, community, no_repeat (0 a 4 strings relacionadas apenas ao relato), no_repeat_closing. why_evelyn deve falar de fit e intenção explícita, sem desvalorizar a equipe Table. LIA apenas sustenta contexto, registros, reflexões e intervenções elegíveis entre encontros; Evelyn conduz.`;
- const response=await client.messages.create({model:'claude-sonnet-4-5',max_tokens:2600,system,messages:[{role:'user',content:JSON.stringify(evidence)}]});
+ const response=await client.messages.create({model:'claude-sonnet-4-6',max_tokens:2600,system,messages:[{role:'user',content:JSON.stringify(evidence)}]});
  let data;try{data=JSON.parse(response.content[0].text.replace(/```json|```/g,'').trim())}catch{data=fallback(evidence.name)}
  const slug=`evelyn-${crypto.randomUUID()}`;const html=renderEvelynJourney({slug,data,baseline,price:config.evelyn.price,checkoutUrl:config.evelyn.checkoutUrl});
- const meta={phone,leadData,baseline,objective_90_days:data.transformations,generatedAt:new Date().toISOString(),model:'claude-sonnet-4-5',criteriaVersion:baseline.version};
+ const meta={phone,leadData,baseline,objective_90_days:data.transformations,generatedAt:new Date().toISOString(),model:'claude-sonnet-4-6',criteriaVersion:baseline.version};
  await safeSet(`evelyn_html:${slug}`,html,'EX',60*60*24*90);await safeSet(`evelyn_meta:${slug}`,JSON.stringify(meta),'EX',60*60*24*90);
  return {slug,url:`${config.evelyn.journeyBaseUrl.replace(/\/$/,'')}/evelyn/${slug}`,baseline,objective90Days:data.transformations};
 }
