@@ -891,7 +891,7 @@ function pontuarInbound(q) {
   return Math.min(10, s);
 }
 
-function contextoInbound({ origem, qualificacao, disponibilidade, nome, mensagensDoAgente, assumida }) {
+export function contextoInbound({ origem, qualificacao, disponibilidade, nome, mensagensDoAgente, assumida, veioDaPagina = false }) {
   const q = qualificacao || {};
   const d = disponibilidade || {};
   const falta = [];
@@ -920,6 +920,9 @@ function contextoInbound({ origem, qualificacao, disponibilidade, nome, mensagen
     q.completa && (!d.turnos?.length || !d.dias?.length)
       ? 'A qualificação está completa. Se ela demonstrou interesse, peça turnos E dias da semana.'
       : '',
+    veioDaPagina
+      ? 'ELA VEIO DA PÁGINA DE PERGUNTAS DA BIO: já respondeu o que tentou, o que pesa e quando pode, e clicou para conversar. A qualificação dela está feita, mesmo que algum campo acima apareça vazio. NÃO faça pergunta de qualificação. Se ela quer a conversa e você tem turno e dias, faça o HANDOFF nesta resposta; se falta um dos dois, pergunte só ele.'
+      : '',
     assumida
       ? 'ATENÇÃO: esta conversa foi iniciada por uma PESSOA da equipe, não por você. NÃO se apresente de novo e NÃO dê boas-vindas. Continue de onde ela parou, como se fosse a mesma conversa.'
       : '',
@@ -932,7 +935,67 @@ function contextoInbound({ origem, qualificacao, disponibilidade, nome, mensagen
  * Primeira mensagem do inbound. A pessoa acabou de clicar no anúncio e não
  * compartilhou nada: não existe dor para validar ainda, só uma pergunta aberta.
  */
-export async function generateInboundFirstContact({ origem = 'direto', retomada = null } = {}) {
+// Instrução da primeira mensagem quando a lead veio da página de perguntas da
+// bio (/comece). Ela já contou o que tentou, o que pesa e, quase sempre, quando
+// pode: perguntar de novo é exatamente o que a página existe para evitar.
+// Exportada para teste.
+export function instrucaoPrimeiraDaPagina({ mensagemDela = '', caminho = 'disponibilidade', nome = '' }) {
+  const base = `
+Uma pessoa respondeu as perguntas da página da bio e mandou as respostas como primeira mensagem. Foi isto que ela escreveu:
+
+"${String(mensagemDela).slice(0, 1200)}"
+
+${nome ? `O nome dela é ${nome}. Use.` : 'Ela não disse o nome. Não pergunte agora.'}
+
+Ela já respondeu as perguntas de qualificação. NÃO pergunte de novo nada que está aí em cima: o que tentou, o que pesa, quando pode.
+Mostre em UMA frase que você leu o que ela contou. Se ela escreveu com as palavras dela, reaja a isso; se não, ao que mais pesa. Não recite a frase dela quase igual.`;
+
+  if (caminho === 'handoff') {
+    return `${base}
+
+Ela clicou para conversar com a equipe e já deu turno e dias. Esta mensagem é a do HANDOFF, e a única que ela vai receber de você:
+1. Nome, se tiver, e a frase que mostra que você leu.
+2. Em uma frase, o que é a pré-consulta: conversa gratuita e online com uma nutricionista comportamental da equipe, pra entender o caso dela e dizer qual caminho faz sentido.
+3. As três partes obrigatórias da seção HANDOFF PARA A KARINA: repete a disponibilidade, a Karina chama de outro número, já com as opções de horário.
+
+Sem pergunta nenhuma. Máximo 7 linhas curtas, em dois ou três blocos.
+
+Responda no formato JSON definido com etapa "pronta", handoff true, handoffMotivo "pronta_para_agendar" e sdrBriefing preenchido (o que ela carrega, o que já tentou, a disponibilidade, e que veio pela página de perguntas da bio).`;
+  }
+
+  if (caminho === 'protocolo_raiz') {
+    return `${base}
+
+Ela marcou que ainda não tentou nada antes. Para quem está começando, o primeiro passo que faz mais sentido é o Protocolo Raiz, não a agenda de uma nutricionista: de quem chegou assim no formulário antigo, ninguém chegou a fazer a pré-consulta.
+Ofereça o Protocolo Raiz como primeiro passo real, conforme a seção QUANDO OFERECER O PROTOCOLO RAIZ, com o link.
+Ela clicou para conversar com a equipe, então feche com UMA frase curta dizendo que, se ela preferir mesmo assim conversar com uma nutricionista, é só falar. Não insista e não explique mais que isso.
+
+Máximo 6 linhas. Responda no formato JSON definido com etapa "protocolo_raiz" e handoff false.`;
+  }
+
+  return `${base}
+
+Ela quer conversar, mas a disponibilidade não veio completa. Explique em uma frase o que é a pré-consulta (conversa gratuita e online com uma nutricionista comportamental da equipe) e pergunte SÓ o que falta: turno, dias, ou os dois, numa frase só.
+
+Máximo 5 linhas. Responda no formato JSON definido com etapa "disponibilidade".`;
+}
+
+export async function generateInboundFirstContact({
+  origem = 'direto', retomada = null, pagina = null,
+  qualificacao = {}, disponibilidade = {},
+} = {}) {
+  if (pagina) {
+    const resposta = await client.messages.create({
+      model: config.anthropic.model,
+      max_tokens: 1200,
+      system: INBOUND_PROMPT,
+      messages: [{ role: 'user', content: instrucaoPrimeiraDaPagina(pagina) }],
+    });
+    // O que a página já apurou entra como estado anterior: se o modelo deixar
+    // de repetir algum campo, a fusão não deixa a resposta dela sumir.
+    return normalizarRespostaInbound(anthropicText(resposta), qualificacao, disponibilidade, 0);
+  }
+
   // Retomada: a pessoa escreveu, ninguém respondeu e agora estamos voltando
   // tarde. Abrir com "oi, que bom que você veio" aqui seria ignorar o que
   // aconteceu de fato, e ela sabe que esperou.
@@ -974,6 +1037,7 @@ Responda no formato JSON definido, com etapa "acolhimento".`;
 export async function generateInboundReply({
   historico = [], mensagem, origem = 'direto', nome = '',
   qualificacao = {}, disponibilidade = {}, mensagensDoAgente = 0, assumida = false,
+  veioDaPagina = false,
 }) {
   const resposta = await client.messages.create({
     model: config.anthropic.model,
@@ -982,7 +1046,7 @@ export async function generateInboundReply({
     messages: [
       ...sanitizeConversationHistory(historico),
       { role: 'user', content: `
-${contextoInbound({ origem, qualificacao, disponibilidade, nome, mensagensDoAgente, assumida })}
+${contextoInbound({ origem, qualificacao, disponibilidade, nome, mensagensDoAgente, assumida, veioDaPagina })}
 
 Mensagem dela agora: "${mensagem}"
 

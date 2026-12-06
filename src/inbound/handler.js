@@ -15,7 +15,9 @@
 
 import {
   generateInboundFirstContact, generateInboundReply,
+  fundirQualificacaoInbound, fundirDisponibilidadeInbound,
 } from '../ai/anthropic.js';
+import { extrairRespostasDaPagina } from './entry.js';
 import {
   setInboundMode, getInboundState, setInboundState, addMessage,
   setHandedOff, isBlocked, normalizePhone, deactivateLead, getLeadData,
@@ -136,6 +138,158 @@ function camposParaOHub({ nome, phone, origem, qualificacao = {}, disponibilidad
 }
 
 /**
+ * Passa a lead para a Karina: aviso, card em pré-consulta e carimbo no funil.
+ * Um lugar só, porque o handoff sai de dois caminhos: a conversa normal
+ * (conduzirInbound) e a primeira mensagem de quem veio da página de perguntas.
+ */
+async function executarHandoff({ phone, nome, origem, r, campos, textoDaLead = '', extraBriefing = null }) {
+  await setHandedOff(phone);
+  await notifyInbound({
+    nome, phone, origem, motivo: r.handoffMotivo,
+    score: r.score, tier: r.tier, qualificacao: r.qualificacao,
+    disponibilidade: r.disponibilidade, textoDaLead,
+    briefing: r.sdrBriefing,
+  }).catch(err => console.error('[inbound] aviso para a Karina falhou:', err.message));
+
+  // Só handoff de agendamento move o card para pré-consulta. "Pediu a
+  // Evelyn" ou "fora do roteiro" não é lead pronta para a agenda, e mover o
+  // card nesses casos sujaria a pipeline com pré-consulta que não existe.
+  if (r.handoffMotivo === 'pronta_para_agendar') {
+    migrarParaPreConsulta({
+      leadData: campos,
+      phone,
+      turno: campos.disponibilidadeTexto,
+      briefing: [
+        r.sdrBriefing,
+        campos.disponibilidadeTexto ? `Disponibilidade: ${campos.disponibilidadeTexto}` : null,
+        extraBriefing,
+        'Lead do inbound WhatsApp. A Karina agenda a partir de outro número; a lead já foi avisada disso.',
+      ].filter(Boolean).join('\n'),
+    }).catch(err => console.error('[inbound] erro ao migrar card:', err.message));
+  }
+
+  registrarEtapa({
+    phone, tipo: 'handoff', source: `inbound_${origem}`,
+    nome, score: r.score, motivo: r.handoffMotivo,
+  });
+  console.log(`🟢 [inbound] handoff ${r.handoffMotivo} para ${phone}`);
+}
+
+// Quem marcou só "Ainda não tentei nada" recebe o Protocolo Raiz como primeiro
+// passo, com a porta aberta para a conversa se preferir. Medido em 06/12/2026:
+// das 37 leads assim no formulário antigo (jul-out/2026), nenhuma realizou a
+// pré-consulta. INBOUND_NADA_AINDA_PROTOCOLO=false no Railway desliga, sem deploy.
+function nadaAindaVaiProProtocolo() {
+  return process.env.INBOUND_NADA_AINDA_PROTOCOLO !== 'false';
+}
+
+/** Escolhe o que a primeira mensagem faz. Exportada para teste. */
+export function caminhoDaPagina(pagina, disponibilidade, nadaAindaProtocolo = nadaAindaVaiProProtocolo()) {
+  if (pagina.soNadaAinda && nadaAindaProtocolo) return 'protocolo_raiz';
+  return disponibilidade.turnos.length > 0 && disponibilidade.dias.length > 0 ? 'handoff' : 'disponibilidade';
+}
+
+// As respostas da página, legíveis, para o aviso e o card da Karina.
+function respostasLegiveis(mensagemOriginal) {
+  return String(mensagemOriginal || '')
+    .split(/\r?\n/)
+    .filter(l => /^\s*(j[aá] tentei|o que mais pesa|com minhas palavras|melhor hor[aá]rio)\s*:/i.test(l))
+    .map(l => l.trim())
+    .join('\n');
+}
+
+/**
+ * Abre a conversa de quem veio da página de perguntas da bio.
+ *
+ * Diferenças para a abertura normal, todas de propósito:
+ * - a mensagem dela entra no histórico, para as rodadas seguintes lerem o que
+ *   ela já respondeu;
+ * - a qualificação e a disponibilidade nascem preenchidas, pelo parser, não
+ *   pelo modelo;
+ * - com turno e dias, a PRIMEIRA resposta já é o handoff. A decisão é do
+ *   código: o modelo só escreve o texto. Ela clicou para conversar e respondeu
+ *   tudo; fazer mais uma pergunta seria repetir o funil que perdia gente.
+ */
+async function abrirPelaPagina({ phone, origem, ctwa, mensagemOriginal, pagina }) {
+  const qualificacao = fundirQualificacaoInbound({}, {
+    padrao: pagina.padrao || 'nao_informado',
+    tentativas: pagina.tentativas,
+    dor_texto: pagina.relato,
+  });
+  const disponibilidade = fundirDisponibilidadeInbound({}, {
+    turnos: pagina.turnos, dias: pagina.dias, texto: pagina.horarioTexto,
+  });
+  const caminho = caminhoDaPagina(pagina, disponibilidade);
+  const nome = pagina.nome || null;
+
+  await addMessage(phone, 'user', mensagemOriginal).catch(() => {});
+  await setInboundState(phone, {
+    pagina: true, caminhoPagina: caminho, qualificacao, disponibilidade,
+    ...(nome ? { nome } : {}),
+  });
+
+  const r = await generateInboundFirstContact({
+    origem,
+    pagina: { mensagemDela: mensagemOriginal, caminho, nome },
+    qualificacao, disponibilidade,
+  });
+  if (!r.ok || !r.leadMessage) {
+    console.error(`[inbound] primeira mensagem (página) vazia p/ ${phone} — nada enviado`);
+    await notifyInbound({
+      nome, phone, origem, motivo: 'erro_tecnico', textoDaLead: mensagemOriginal,
+      briefing: 'O agente falhou ao responder quem veio da página de perguntas da bio. A lead está esperando resposta, e as respostas dela estão acima.',
+    }).catch(() => {});
+    return { ok: false, motivo: 'erro_geracao' };
+  }
+
+  // Handoff só no caminho completo, e sempre nele, venha o booleano ou não.
+  if (caminho === 'handoff') {
+    r.handoff = true; r.handoffMotivo = 'pronta_para_agendar'; r.etapa = 'pronta';
+  } else {
+    r.handoff = false; r.handoffMotivo = '';
+    if (caminho === 'protocolo_raiz') r.etapa = 'protocolo_raiz';
+  }
+
+  const envio = await enviarComGuarda(phone, r.leadMessage, { nome, origem });
+  if (!envio.enviado) return { ok: false, motivo: 'barrado_pela_guarda' };
+  await addMessage(phone, 'assistant', r.leadMessage).catch(() => {});
+  await setInboundState(phone, {
+    mensagensDoAgente: 1, turnos: 0, ultimaRespostaEm: new Date().toISOString(),
+    qualificacao: r.qualificacao, disponibilidade: r.disponibilidade,
+    score: r.score, tier: r.tier, etapa: r.etapa,
+  });
+
+  const campos = camposParaOHub({
+    nome, phone, origem,
+    qualificacao: r.qualificacao, disponibilidade: r.disponibilidade,
+    score: r.score, tier: r.tier,
+  });
+  // Aqui o card PRECISA existir antes do handoff: a migração para
+  // pré-consulta procura o card de captação.
+  await garantirLeadCaptacaoNoHub({ leadData: campos, phone })
+    .catch(err => console.warn(`[inbound] card não criado no Hub para ${phone}: ${err.message}`));
+
+  registrarEtapa({ phone, tipo: 'conversa_iniciada', source: `inbound_${origem}` });
+  if (r.qualificacao?.completa) {
+    registrarEtapa({
+      phone, tipo: 'qualificada', source: `inbound_${origem}`, nome, score: r.score,
+    });
+  }
+
+  if (r.handoff) {
+    await executarHandoff({
+      phone, nome, origem, r, campos, textoDaLead: mensagemOriginal,
+      extraBriefing: `Veio pela página de perguntas da bio.\n${respostasLegiveis(mensagemOriginal)}`,
+    });
+  } else {
+    notifyInboundNova({ phone, origem, ctwa }).catch(() => {});
+  }
+
+  console.log(`✅ [inbound] conversa aberta pela página com ${phone} (caminho ${caminho})`);
+  return { ok: true, pagina: true, caminho, mensagemEnviada: r.leadMessage };
+}
+
+/**
  * Abre a conversa. Só é chamada quando detectarEntrada casou: resposta de
  * pesquisa de satisfação nunca chega aqui.
  */
@@ -185,6 +339,11 @@ export async function iniciarInbound({ phone, origem = 'direto', ctwa = null, me
 
   const ok = await setInboundMode(phone, { nome: null, whatsapp: phone, origem, ctwa, source: `inbound_${origem}` });
   if (!ok) return { ok: false, motivo: 'bloqueado' };
+
+  // Veio da página de perguntas da bio: a primeira mensagem já traz as
+  // respostas. Caminho próprio, para o agente não perguntar de novo.
+  const pagina = retomada ? null : extrairRespostasDaPagina(mensagemOriginal);
+  if (pagina) return abrirPelaPagina({ phone, origem, ctwa, mensagemOriginal, pagina });
 
   const r = await generateInboundFirstContact({ origem, retomada });
   if (!r.ok || !r.leadMessage) {
@@ -312,6 +471,7 @@ export async function conduzirInbound({ phone, mensagem, history = [] }) {
     disponibilidade: estado.disponibilidade,
     mensagensDoAgente: estado.mensagensDoAgente || 0,
     assumida: estado.assumida === true,
+    veioDaPagina: estado.pagina === true,
   });
 
   // Estado apurado é salvo ANTES de qualquer envio: se o envio falhar, o que a
@@ -412,35 +572,7 @@ export async function conduzirInbound({ phone, mensagem, history = [] }) {
   }
 
   if (r.handoff) {
-    await setHandedOff(phone);
-    await notifyInbound({
-      nome, phone, origem: estado.origem, motivo: r.handoffMotivo,
-      score: r.score, tier: r.tier, qualificacao: r.qualificacao,
-      disponibilidade: r.disponibilidade, textoDaLead: mensagem,
-      briefing: r.sdrBriefing,
-    }).catch(err => console.error('[inbound] aviso para a Karina falhou:', err.message));
-
-    // Só handoff de agendamento move o card para pré-consulta. "Pediu a
-    // Evelyn" ou "fora do roteiro" não é lead pronta para a agenda, e mover o
-    // card nesses casos sujaria a pipeline com pré-consulta que não existe.
-    if (r.handoffMotivo === 'pronta_para_agendar') {
-      migrarParaPreConsulta({
-        leadData: campos,
-        phone,
-        turno: campos.disponibilidadeTexto,
-        briefing: [
-          r.sdrBriefing,
-          campos.disponibilidadeTexto ? `Disponibilidade: ${campos.disponibilidadeTexto}` : null,
-          'Lead do inbound WhatsApp. A Karina agenda a partir de outro número; a lead já foi avisada disso.',
-        ].filter(Boolean).join('\n'),
-      }).catch(err => console.error('[inbound] erro ao migrar card:', err.message));
-    }
-
-    registrarEtapa({
-      phone, tipo: 'handoff', source: `inbound_${estado.origem}`,
-      nome, score: r.score, motivo: r.handoffMotivo,
-    });
-    console.log(`🟢 [inbound] handoff ${r.handoffMotivo} para ${phone}`);
+    await executarHandoff({ phone, nome, origem: estado.origem, r, campos, textoDaLead: mensagem });
     return r;
   }
 
