@@ -13,6 +13,7 @@ import { inboundAtivo } from './inbound/handler.js';
 import { inboundConfigStatus } from './zapi/senderInbound.js';
 import { handleBackfill } from './inbound/backfill.js';
 import { handleDiagnostico } from './inbound/diagnostico.js';
+import { handlePaginaBio, startPaginaResgateJob } from './inbound/paginaResgate.js';
 import { numerosDaEquipe } from './inbound/comandos.js';
 import { transcricaoDisponivel } from './inbound/transcricao.js';
 import { LIMITES } from './inbound/guardas.js';
@@ -57,6 +58,9 @@ app.post('/webhook/zapi-inbound', handleZapiInbound);
 // rodar várias vezes: o event_id é determinístico e o Hub descarta repetição.
 app.post('/webhook/inbound-backfill', handleBackfill);
 app.post('/webhook/inbound-diagnostico', handleDiagnostico);
+// Página de perguntas da bio (aquisicao-table /comece): respostas + telefone
+// no clique, para o agente chamar se a mensagem não chegar.
+app.post('/webhook/inbound/pagina', handlePaginaBio);
 app.post('/webhook/quiz-pre', handleQuizPre);
 app.post('/webhook/disparo', handleDisparo);
 app.post('/webhook/ticto', handleTicto);
@@ -240,6 +244,7 @@ Endpoints:
   POST /webhook/ticto    → Webhook de compras da Ticto
   POST /webhook/campanha-registro → Registra participante de campanha sazonal (Hub)
   POST /webhook/quiz-cadence/cancel → Cancela cadência pós-quiz
+  POST /webhook/inbound/pagina → Respostas da página da bio (resgate se a mensagem não chegar)
   GET  /track/:uuid      → Link de rastreio do follow-up
   GET  /health           → Status do servidor
   GET  /:file            → Propostas e dossiês gerados
@@ -247,6 +252,7 @@ Endpoints:
   `);
 
   startQuizCadenceJob();
+  startPaginaResgateJob();
   recoverPendingTimers().catch(err => console.error('❌ Erro na recovery de timers:', err.message));
   recoverPendingEvelynJourneys().then(total=>console.log(`✅ [recovery] ${total} Jornada(s) Evelyn pendente(s)`)).catch(err=>console.error('❌ Erro na recovery Evelyn:',err.message));
 

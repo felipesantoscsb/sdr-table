@@ -102,3 +102,122 @@ export const FRASES = {
   blog:    'Oi! Vim pelo blog e quero saber mais sobre o acompanhamento da Table Clinic',
   tiktok:  'Oi! Vim pelo TikTok e quero saber mais sobre o acompanhamento da Table Clinic',
 };
+
+// ─── Respostas da página de perguntas da bio (/comece, aquisicao-table) ──────
+//
+// Desde dez/2026 o botão da bio não abre mais o WhatsApp direto: abre uma
+// página com as perguntas (o que já tentou, o que mais pesa, com as palavras
+// dela), nome e WhatsApp. As respostas montam a mensagem que a própria lead
+// envia, com a frase da bio no topo. O telefone vai também para o
+// /webhook/inbound/pagina, só para o resgate: se a mensagem não chegar, o
+// agente chama primeiro (ver paginaResgate.js).
+//
+// A página NÃO pergunta horário: turno e dias saem da conversa, quando ela
+// aceitar a pré-consulta. O agente continua qualificando e persuadindo; a
+// página só poupa as perguntas que ela já respondeu.
+//
+// Por que perguntar na página e não na conversa: medido em 06/12/2026, a bio no
+// WhatsApp agendava igual ao formulário antigo (~25%), mas só metade das
+// agendadas comparecia, contra 77% no formulário. E as respostas que mais
+// separavam quem realizava e fechava eram o histórico de tentativas e o relato
+// com as palavras dela.
+//
+// CONTRATO com public/Funil/comece.html do aquisicao-table: os rótulos abaixo
+// (antes dos dois pontos) e os textos das opções. Mudou lá, muda aqui, e o
+// teste "mensagem da página" trava os dois lados com o mesmo texto de exemplo.
+// Lê tolerante (sem acento, sem caixa, a lead pode editar antes de mandar), e
+// o que não reconhece simplesmente não entra: o agente pergunta o que faltar.
+
+export const ROTULOS_PAGINA = {
+  tentativas: 'ja tentei',
+  padrao: 'o que mais pesa',
+  relato: 'com minhas palavras',
+};
+
+// Ordem importa: o primeiro trecho que casar vence dentro de cada item.
+const TENTATIVAS_PAGINA = [
+  ['ainda nao tentei', 'nenhum'],
+  ['dieta', 'dieta'],
+  ['carboidrato', 'dieta'],
+  ['jejum', 'jejum'],
+  ['nutricao comportamental', 'nutri_comp'],
+  ['nutricionista', 'nutri'],
+  ['terapia', 'psi'],
+  ['psicolog', 'psi'],
+  ['psiquiatra', 'psi'],
+  ['medicacao', 'remedio'],
+  ['remedio', 'remedio'],
+  ['programa online', 'coach'],
+  ['coach', 'coach'],
+  ['bariatrica', 'cirurgia'],
+];
+
+const PADROES_PAGINA = [
+  ['ansiedade ou estresse', 'escape'],
+  ['perco o controle', 'ciclo'],
+  ['culpa', 'culpa'],
+  ['nao me reconheco', 'autoestima'],
+  ['rotina', 'rotina'],
+  ['saude', 'saude'],
+];
+
+// Uma linha "Rótulo: valor". Procura o rótulo no texto normalizado de cada
+// linha, para sobreviver a emoji, aspas trocadas e acento comido.
+function linhaDoRotulo(linhas, rotulo) {
+  for (const original of linhas) {
+    const i = original.indexOf(':');
+    if (i < 0) continue;
+    if (normalizarTexto(original.slice(0, i)) === rotulo) return original.slice(i + 1).trim();
+  }
+  return null;
+}
+
+// Divide ANTES de normalizar: normalizarTexto apaga a vírgula, e aí "dieta,
+// nutricionista e terapia" virava um item só.
+function itensDaLista(valor) {
+  return String(valor || '')
+    .split(/[,;]|\s+ou\s+|\s+e\s+/i)
+    .map(normalizarTexto)
+    .filter(Boolean);
+}
+
+/**
+ * Lê as respostas da página na primeira mensagem. Devolve null quando a
+ * mensagem não veio da página (nenhum rótulo reconhecido): aí o fluxo segue o
+ * de sempre, com o agente perguntando tudo na conversa.
+ */
+export function extrairRespostasDaPagina(texto = '') {
+  const linhas = String(texto || '').split(/\r?\n/);
+
+  const brutoTentativas = linhaDoRotulo(linhas, ROTULOS_PAGINA.tentativas);
+  const brutoPadrao = linhaDoRotulo(linhas, ROTULOS_PAGINA.padrao);
+  const brutoRelato = linhaDoRotulo(linhas, ROTULOS_PAGINA.relato);
+  if (brutoTentativas == null && brutoPadrao == null) return null;
+
+  const tentativas = [];
+  for (const item of itensDaLista(brutoTentativas || '')) {
+    const achou = TENTATIVAS_PAGINA.find(([trecho]) => item.includes(trecho));
+    if (achou && !tentativas.includes(achou[1])) tentativas.push(achou[1]);
+  }
+  // "Ainda não tentei nada" junto com outra coisa é contradição de quem marcou
+  // e depois mudou de ideia: vale o que ela tentou.
+  const tentativasLimpas = tentativas.length > 1 ? tentativas.filter(t => t !== 'nenhum') : tentativas;
+
+  const normPadrao = normalizarTexto(brutoPadrao || '');
+  const padrao = normPadrao ? (PADROES_PAGINA.find(([trecho]) => normPadrao.includes(trecho))?.[1] || null) : null;
+
+  const nomeBruto = String(texto).match(/meu nome (?:é|e)\s+([\p{L}' -]{2,40})/iu)?.[1] || '';
+  const nome = nomeBruto.trim().split(/\s+/)[0] || '';
+
+  const relato = (brutoRelato || '').trim().slice(0, 600);
+
+  return {
+    tentativas: tentativasLimpas,
+    padrao,
+    relato,
+    nome,
+    // "Só nada ainda": quem marcou que nunca tentou nada. Em 37 leads assim do
+    // formulário antigo (jul-out/2026), nenhuma realizou a pré-consulta.
+    soNadaAinda: tentativasLimpas.length === 1 && tentativasLimpas[0] === 'nenhum',
+  };
+}
