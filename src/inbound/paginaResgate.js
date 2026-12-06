@@ -20,7 +20,7 @@ import { safeGet, safeSet, safeDel, safeKeys } from '../redis.js';
 import { normalizePhone, temConversaInbound, isBlocked } from '../conversation/store.js';
 import { dentroDoHorario } from '../horario.js';
 import { travarAbertura, destravarAbertura } from './guardas.js';
-import { extrairRespostasDaPagina } from './entry.js';
+import { extrairRespostasDaPagina, detectarEntrada } from './entry.js';
 
 const TTL_SEG = 48 * 60 * 60;
 const VENCIDA_MS = 24 * 60 * 60 * 1000;   // resgate com mais de um dia vira mensagem fora de contexto
@@ -63,12 +63,16 @@ export async function registrarPaginaPendente({ telefone, mensagem }) {
   const phone = normalizePhone(telefone || '');
   if (!phone || phone.length < 12) return { ok: false, motivo: 'telefone_invalido' };
   if (!extrairRespostasDaPagina(mensagem)) return { ok: false, motivo: 'mensagem_sem_respostas' };
+  // A página vale para bio, site e blog (/comece?de=): a origem é a da frase,
+  // igual a quando a mensagem chega pelo WhatsApp.
+  const entrada = detectarEntrada({}, mensagem);
+  if (!entrada.match) return { ok: false, motivo: 'mensagem_sem_frase' };
   if (await dep.isBlocked(phone)) return { ok: false, motivo: 'bloqueado' };
   // Já conversando: a mensagem chegou antes do POST, ou ela é de conversa viva.
   if (await dep.temConversaInbound(phone)) return { ok: true, agendado: false, motivo: 'conversa_existente' };
 
   const fireAt = dep.agora() + minutosParaResgate() * 60 * 1000;
-  await dep.safeSet(k.pendente(phone), JSON.stringify({ phone, mensagem, fire_at: fireAt, criado_em: dep.agora() }), 'EX', TTL_SEG);
+  await dep.safeSet(k.pendente(phone), JSON.stringify({ phone, mensagem, origem: entrada.origem, fire_at: fireAt, criado_em: dep.agora() }), 'EX', TTL_SEG);
   await dep.safeSet(k.texto(mensagem), phone, 'EX', TTL_SEG);
   console.log(`🕒 [pagina-resgate] pendente ${phone}, resgate às ${new Date(fireAt).toISOString()}`);
   return { ok: true, agendado: true, fire_at: fireAt };
@@ -120,7 +124,7 @@ export async function verificarResgates() {
         // mensagem a cada minuto.
         await dep.safeDel(chave);
         const r = await dep.iniciarInbound({
-          phone: p.phone, origem: 'bio', ctwa: null,
+          phone: p.phone, origem: p.origem || 'bio', ctwa: null,
           mensagemOriginal: p.mensagem, resgatePagina: true,
         });
         console.log(`📣 [pagina-resgate] ${p.phone}: ${r?.ok ? 'agente chamou' : `não enviado (${r?.motivo})`}`);

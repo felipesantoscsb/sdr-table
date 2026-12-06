@@ -216,3 +216,14 @@ test('resgate: recusa o que não veio da página e telefone sem DDD', async () =
   assert.equal((await resgate.registrarPaginaPendente({ telefone: '988887777', mensagem: EXEMPLO })).ok, false);
   resgate.resetPaginaResgateTestDependencies();
 });
+
+test('resgate: guarda a origem da frase (site, blog), não só bio', async () => {
+  const c = cenario();
+  const doBlog = EXEMPLO.replace('Vim pela bio', 'Vim pelo blog');
+  assert.equal(detectarEntrada({}, doBlog).origem, 'blog');
+  await resgate.registrarPaginaPendente({ telefone: '5511988887777', mensagem: doBlog });
+  c.avancar(20); await resgate.verificarResgates();
+  assert.equal(c.chamadas[0].origem, 'blog');
+  assert.equal(extrairRespostasDaPagina(doBlog).padrao, 'escape');
+  resgate.resetPaginaResgateTestDependencies();
+});
