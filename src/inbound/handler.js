@@ -26,6 +26,7 @@ import {
 import { sendInboundMessage, inboundConfigStatus } from '../zapi/senderInbound.js';
 import { LIMITES } from './guardas.js';
 import { registrar as registrarEtapa } from './funil.js';
+import { limparPaginaPendente } from './paginaResgate.js';
 import { notifyInbound, notifyInboundNova } from '../zapi/sender.js';
 import {
   garantirLeadCaptacaoNoHub, migrarParaPreConsulta,
@@ -139,8 +140,8 @@ function camposParaOHub({ nome, phone, origem, qualificacao = {}, disponibilidad
 
 /**
  * Passa a lead para a Karina: aviso, card em pré-consulta e carimbo no funil.
- * Um lugar só, porque o handoff sai de dois caminhos: a conversa normal
- * (conduzirInbound) e a primeira mensagem de quem veio da página de perguntas.
+ * `extraBriefing` leva as respostas de quem veio da página de perguntas da bio,
+ * que a Karina não veria de outro jeito.
  */
 async function executarHandoff({ phone, nome, origem, r, campos, textoDaLead = '', extraBriefing = null }) {
   await setHandedOff(phone);
@@ -183,10 +184,17 @@ function nadaAindaVaiProProtocolo() {
   return process.env.INBOUND_NADA_AINDA_PROTOCOLO !== 'false';
 }
 
-/** Escolhe o que a primeira mensagem faz. Exportada para teste. */
-export function caminhoDaPagina(pagina, disponibilidade, nadaAindaProtocolo = nadaAindaVaiProProtocolo()) {
+/**
+ * Escolhe o que a primeira mensagem faz. Nunca é handoff: a página não
+ * pergunta horário, e quem decide marcar é ela, na conversa. Exportada para
+ * teste.
+ *   protocolo_raiz: só marcou "ainda não tentei nada"
+ *   oferta:         qualificação completa (com o relato dela) → oferece a pré-consulta
+ *   aprofundar:     falta o relato → uma pergunta sobre o que mais pesa
+ */
+export function caminhoDaPagina(pagina, qualificacao = {}, nadaAindaProtocolo = nadaAindaVaiProProtocolo()) {
   if (pagina.soNadaAinda && nadaAindaProtocolo) return 'protocolo_raiz';
-  return disponibilidade.turnos.length > 0 && disponibilidade.dias.length > 0 ? 'handoff' : 'disponibilidade';
+  return qualificacao.completa ? 'oferta' : 'aprofundar';
 }
 
 // As respostas da página, legíveis, para o aviso e o card da Karina.
@@ -202,53 +210,59 @@ function respostasLegiveis(mensagemOriginal) {
  * Abre a conversa de quem veio da página de perguntas da bio.
  *
  * Diferenças para a abertura normal, todas de propósito:
- * - a mensagem dela entra no histórico, para as rodadas seguintes lerem o que
- *   ela já respondeu;
- * - a qualificação e a disponibilidade nascem preenchidas, pelo parser, não
- *   pelo modelo;
- * - com turno e dias, a PRIMEIRA resposta já é o handoff. A decisão é do
- *   código: o modelo só escreve o texto. Ela clicou para conversar e respondeu
- *   tudo; fazer mais uma pergunta seria repetir o funil que perdia gente.
+ * - as respostas dela entram no histórico, para as rodadas seguintes lerem o
+ *   que ela já respondeu;
+ * - a qualificação nasce preenchida, pelo parser, não pelo modelo;
+ * - a primeira mensagem já pula as perguntas respondidas: oferece a
+ *   pré-consulta (ou aprofunda, se faltou o relato). O handoff fica para a
+ *   conversa, quando ela aceitar e disser turno e dias.
+ *
+ * `resgate`: ela respondeu a página mas a mensagem não chegou; o agente chama
+ * primeiro (paginaResgate.js).
  */
-async function abrirPelaPagina({ phone, origem, ctwa, mensagemOriginal, pagina }) {
+async function abrirPelaPagina({ phone, origem, ctwa, mensagemOriginal, pagina, resgate = false }) {
   const qualificacao = fundirQualificacaoInbound({}, {
     padrao: pagina.padrao || 'nao_informado',
     tentativas: pagina.tentativas,
     dor_texto: pagina.relato,
   });
-  const disponibilidade = fundirDisponibilidadeInbound({}, {
-    turnos: pagina.turnos, dias: pagina.dias, texto: pagina.horarioTexto,
-  });
-  const caminho = caminhoDaPagina(pagina, disponibilidade);
+  const disponibilidade = fundirDisponibilidadeInbound({}, {});
+  const caminho = caminhoDaPagina(pagina, qualificacao);
   const nome = pagina.nome || null;
+  const respostasPagina = respostasLegiveis(mensagemOriginal);
 
-  await addMessage(phone, 'user', mensagemOriginal).catch(() => {});
+  // No resgate ela não escreveu nada no WhatsApp: o histórico diz de onde veio
+  // o texto, para o modelo não falar "como você me escreveu".
+  await addMessage(phone, 'user', resgate
+    ? `[Respostas que ela deixou na página da bio. Ela não enviou esta mensagem pelo WhatsApp; quem chamou primeiro fomos nós.]\n${mensagemOriginal}`
+    : mensagemOriginal).catch(() => {});
   await setInboundState(phone, {
-    pagina: true, caminhoPagina: caminho, qualificacao, disponibilidade,
+    pagina: true, caminhoPagina: caminho, resgatePagina: resgate, respostasPagina,
+    qualificacao, disponibilidade,
     ...(nome ? { nome } : {}),
   });
 
   const r = await generateInboundFirstContact({
     origem,
-    pagina: { mensagemDela: mensagemOriginal, caminho, nome },
+    pagina: { mensagemDela: mensagemOriginal, caminho, nome, resgate },
     qualificacao, disponibilidade,
   });
   if (!r.ok || !r.leadMessage) {
-    console.error(`[inbound] primeira mensagem (página) vazia p/ ${phone} — nada enviado`);
+    console.error(`[inbound] primeira mensagem (página${resgate ? ', resgate' : ''}) vazia p/ ${phone} — nada enviado`);
     await notifyInbound({
       nome, phone, origem, motivo: 'erro_tecnico', textoDaLead: mensagemOriginal,
-      briefing: 'O agente falhou ao responder quem veio da página de perguntas da bio. A lead está esperando resposta, e as respostas dela estão acima.',
+      briefing: resgate
+        ? 'O agente falhou ao chamar quem respondeu a página de perguntas da bio e não mandou a mensagem. Ninguém falou com ela ainda; as respostas estão acima.'
+        : 'O agente falhou ao responder quem veio da página de perguntas da bio. A lead está esperando resposta, e as respostas dela estão acima.',
     }).catch(() => {});
     return { ok: false, motivo: 'erro_geracao' };
   }
 
-  // Handoff só no caminho completo, e sempre nele, venha o booleano ou não.
-  if (caminho === 'handoff') {
-    r.handoff = true; r.handoffMotivo = 'pronta_para_agendar'; r.etapa = 'pronta';
-  } else {
-    r.handoff = false; r.handoffMotivo = '';
-    if (caminho === 'protocolo_raiz') r.etapa = 'protocolo_raiz';
-  }
+  // A primeira mensagem nunca é handoff, venha o que vier do modelo: a página
+  // não tem horário, e marcar é decisão dela na conversa.
+  r.handoff = false; r.handoffMotivo = '';
+  if (caminho === 'protocolo_raiz') r.etapa = 'protocolo_raiz';
+  else if (r.etapa === 'pronta' || r.etapa === 'encerrada') r.etapa = 'qualificando';
 
   const envio = await enviarComGuarda(phone, r.leadMessage, { nome, origem });
   if (!envio.enviado) return { ok: false, motivo: 'barrado_pela_guarda' };
@@ -264,9 +278,7 @@ async function abrirPelaPagina({ phone, origem, ctwa, mensagemOriginal, pagina }
     qualificacao: r.qualificacao, disponibilidade: r.disponibilidade,
     score: r.score, tier: r.tier,
   });
-  // Aqui o card PRECISA existir antes do handoff: a migração para
-  // pré-consulta procura o card de captação.
-  await garantirLeadCaptacaoNoHub({ leadData: campos, phone })
+  garantirLeadCaptacaoNoHub({ leadData: campos, phone })
     .catch(err => console.warn(`[inbound] card não criado no Hub para ${phone}: ${err.message}`));
 
   registrarEtapa({ phone, tipo: 'conversa_iniciada', source: `inbound_${origem}` });
@@ -275,18 +287,10 @@ async function abrirPelaPagina({ phone, origem, ctwa, mensagemOriginal, pagina }
       phone, tipo: 'qualificada', source: `inbound_${origem}`, nome, score: r.score,
     });
   }
+  notifyInboundNova({ phone, origem, ctwa }).catch(() => {});
 
-  if (r.handoff) {
-    await executarHandoff({
-      phone, nome, origem, r, campos, textoDaLead: mensagemOriginal,
-      extraBriefing: `Veio pela página de perguntas da bio.\n${respostasLegiveis(mensagemOriginal)}`,
-    });
-  } else {
-    notifyInboundNova({ phone, origem, ctwa }).catch(() => {});
-  }
-
-  console.log(`✅ [inbound] conversa aberta pela página com ${phone} (caminho ${caminho})`);
-  return { ok: true, pagina: true, caminho, mensagemEnviada: r.leadMessage };
+  console.log(`✅ [inbound] conversa aberta pela página com ${phone} (caminho ${caminho}${resgate ? ', RESGATE' : ''})`);
+  return { ok: true, pagina: true, resgate, caminho, mensagemEnviada: r.leadMessage };
 }
 
 /**
@@ -308,7 +312,7 @@ export async function retomarInbound({ phone, origem = 'direto', mensagemDela = 
   });
 }
 
-export async function iniciarInbound({ phone, origem = 'direto', ctwa = null, mensagemOriginal = '', retomada = null }) {
+export async function iniciarInbound({ phone, origem = 'direto', ctwa = null, mensagemOriginal = '', retomada = null, resgatePagina = false }) {
   if (!inboundAtivo()) {
     console.log(`[inbound] desligado — entrada de ${phone} ignorada`);
     return { ok: false, motivo: 'desligado' };
@@ -343,7 +347,12 @@ export async function iniciarInbound({ phone, origem = 'direto', ctwa = null, me
   // Veio da página de perguntas da bio: a primeira mensagem já traz as
   // respostas. Caminho próprio, para o agente não perguntar de novo.
   const pagina = retomada ? null : extrairRespostasDaPagina(mensagemOriginal);
-  if (pagina) return abrirPelaPagina({ phone, origem, ctwa, mensagemOriginal, pagina });
+  if (pagina) {
+    // Ela mandou (ou estamos no resgate dela): o resgate pendente sai da fila,
+    // pelo telefone e pelo texto, caso tenha escrito de outro número.
+    await limparPaginaPendente(phone, mensagemOriginal).catch(() => {});
+    return abrirPelaPagina({ phone, origem, ctwa, mensagemOriginal, pagina, resgate: resgatePagina });
+  }
 
   const r = await generateInboundFirstContact({ origem, retomada });
   if (!r.ok || !r.leadMessage) {
@@ -572,7 +581,12 @@ export async function conduzirInbound({ phone, mensagem, history = [] }) {
   }
 
   if (r.handoff) {
-    await executarHandoff({ phone, nome, origem: estado.origem, r, campos, textoDaLead: mensagem });
+    await executarHandoff({
+      phone, nome, origem: estado.origem, r, campos, textoDaLead: mensagem,
+      extraBriefing: estado.pagina
+        ? [`Veio pela página de perguntas da bio${estado.resgatePagina ? ' (não mandou a mensagem; o agente chamou primeiro)' : ''}.`, estado.respostasPagina].filter(Boolean).join('\n')
+        : null,
+    });
     return r;
   }
 

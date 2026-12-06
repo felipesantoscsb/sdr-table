@@ -921,7 +921,7 @@ export function contextoInbound({ origem, qualificacao, disponibilidade, nome, m
       ? 'A qualificação está completa. Se ela demonstrou interesse, peça turnos E dias da semana.'
       : '',
     veioDaPagina
-      ? 'ELA VEIO DA PÁGINA DE PERGUNTAS DA BIO: já respondeu o que tentou, o que pesa e quando pode, e clicou para conversar. A qualificação dela está feita, mesmo que algum campo acima apareça vazio. NÃO faça pergunta de qualificação. Se ela quer a conversa e você tem turno e dias, faça o HANDOFF nesta resposta; se falta um dos dois, pergunte só ele.'
+      ? 'ELA VEIO DA PÁGINA DE PERGUNTAS DA BIO: já respondeu o que tentou e o que mais pesa. NÃO pergunte isso de novo. Siga o caminho normal da conversa: se ainda não ofereceu a pré-consulta, valide e ofereça; se ela aceitou, pergunte turno e dias; HANDOFF só quando ela quiser agendar e tiver dado turno e dias.'
       : '',
     assumida
       ? 'ATENÇÃO: esta conversa foi iniciada por uma PESSOA da equipe, não por você. NÃO se apresente de novo e NÃO dê boas-vindas. Continue de onde ela parou, como se fosse a mesma conversa.'
@@ -936,48 +936,63 @@ export function contextoInbound({ origem, qualificacao, disponibilidade, nome, m
  * compartilhou nada: não existe dor para validar ainda, só uma pergunta aberta.
  */
 // Instrução da primeira mensagem quando a lead veio da página de perguntas da
-// bio (/comece). Ela já contou o que tentou, o que pesa e, quase sempre, quando
-// pode: perguntar de novo é exatamente o que a página existe para evitar.
+// bio (/comece). Ela já contou o que tentou, o que pesa e, às vezes, com as
+// palavras dela: perguntar isso de novo é o que a página existe para evitar.
+//
+// A página NÃO substitui a conversa. O agente continua qualificando e
+// persuadindo; o handoff só sai quando ela aceitar a pré-consulta e disser
+// turno e dias, como em qualquer conversa (regra do Felipe, 06/12/2026).
+//
+// `resgate`: ela respondeu a página e deixou o WhatsApp, mas a mensagem não
+// chegou. Quem fala primeiro somos nós.
 // Exportada para teste.
-export function instrucaoPrimeiraDaPagina({ mensagemDela = '', caminho = 'disponibilidade', nome = '' }) {
-  const base = `
-Uma pessoa respondeu as perguntas da página da bio e mandou as respostas como primeira mensagem. Foi isto que ela escreveu:
+export function instrucaoPrimeiraDaPagina({ mensagemDela = '', caminho = 'oferta', nome = '', resgate = false }) {
+  const abertura = resgate
+    ? `Uma pessoa respondeu as perguntas da página da bio e deixou o WhatsApp dela, mas a mensagem que a página montou NÃO chegou até nós: ela não enviou. Você vai chamar primeiro. Estas são as respostas dela:
 
 "${String(mensagemDela).slice(0, 1200)}"
 
+Comece se apresentando em UMA frase como da equipe da Evelyn Liu, dizendo que recebeu as respostas que ela deixou na página. Sem cobrar e sem dizer que ela "não mandou": a mensagem pode ter ficado pelo caminho.`
+    : `Uma pessoa respondeu as perguntas da página da bio e mandou as respostas como primeira mensagem. Foi isto que ela escreveu:
+
+"${String(mensagemDela).slice(0, 1200)}"`;
+
+  const base = `
+${abertura}
+
 ${nome ? `O nome dela é ${nome}. Use.` : 'Ela não disse o nome. Não pergunte agora.'}
 
-Ela já respondeu as perguntas de qualificação. NÃO pergunte de novo nada que está aí em cima: o que tentou, o que pesa, quando pode.
-Mostre em UMA frase que você leu o que ela contou. Se ela escreveu com as palavras dela, reaja a isso; se não, ao que mais pesa. Não recite a frase dela quase igual.`;
-
-  if (caminho === 'handoff') {
-    return `${base}
-
-Ela clicou para conversar com a equipe e já deu turno e dias. Esta mensagem é a do HANDOFF, e a única que ela vai receber de você:
-1. Nome, se tiver, e a frase que mostra que você leu.
-2. Em uma frase, o que é a pré-consulta: conversa gratuita e online com uma nutricionista comportamental da equipe, pra entender o caso dela e dizer qual caminho faz sentido.
-3. As três partes obrigatórias da seção HANDOFF PARA A KARINA: repete a disponibilidade, a Karina chama de outro número, já com as opções de horário.
-
-Sem pergunta nenhuma. Máximo 7 linhas curtas, em dois ou três blocos.
-
-Responda no formato JSON definido com etapa "pronta", handoff true, handoffMotivo "pronta_para_agendar" e sdrBriefing preenchido (o que ela carrega, o que já tentou, a disponibilidade, e que veio pela página de perguntas da bio).`;
-  }
+Ela já respondeu o que tentou e o que mais pesa. NÃO pergunte isso de novo, nem em outras palavras.
+Mostre em UMA frase que você leu o que ela contou. Se ela escreveu com as palavras dela, reaja a isso; se não, ao que mais pesa. Não recite a frase dela quase igual.
+Não pergunte horário nesta mensagem: turno e dias só depois que ela aceitar a pré-consulta.`;
 
   if (caminho === 'protocolo_raiz') {
     return `${base}
 
 Ela marcou que ainda não tentou nada antes. Para quem está começando, o primeiro passo que faz mais sentido é o Protocolo Raiz, não a agenda de uma nutricionista: de quem chegou assim no formulário antigo, ninguém chegou a fazer a pré-consulta.
 Ofereça o Protocolo Raiz como primeiro passo real, conforme a seção QUANDO OFERECER O PROTOCOLO RAIZ, com o link.
-Ela clicou para conversar com a equipe, então feche com UMA frase curta dizendo que, se ela preferir mesmo assim conversar com uma nutricionista, é só falar. Não insista e não explique mais que isso.
+Feche com UMA frase curta dizendo que, se ela preferir mesmo assim conversar com uma nutricionista, é só falar. Não insista e não explique mais que isso.
 
 Máximo 6 linhas. Responda no formato JSON definido com etapa "protocolo_raiz" e handoff false.`;
   }
 
+  if (caminho === 'aprofundar') {
+    return `${base}
+
+Ela marcou as opções, mas não contou com as palavras dela como isso aparece no dia a dia. É o que falta para a qualificação, e é o que a nutricionista mais precisa.
+Depois da frase que mostra que você leu, faça UMA pergunta aberta e concreta sobre o que mais pesa para ela: quando acontece, como é. Nada de lista.
+
+Máximo 4 linhas. Responda no formato JSON definido com etapa "qualificando" e handoff false.`;
+  }
+
   return `${base}
 
-Ela quer conversar, mas a disponibilidade não veio completa. Explique em uma frase o que é a pré-consulta (conversa gratuita e online com uma nutricionista comportamental da equipe) e pergunte SÓ o que falta: turno, dias, ou os dois, numa frase só.
+A qualificação dela está feita. Esta mensagem é a da OFERTA, seguindo a seção QUANDO OFERECER A PRÉ-CONSULTA:
+1. A frase que mostra que você leu, ligando o que ela tentou ao que mais pesa: por que o que ela já tentou não resolveu isso.
+2. Em uma ou duas frases, o que é a pré-consulta: conversa gratuita e online com uma nutricionista comportamental da equipe, para entender o caso dela e dizer qual caminho faz sentido. Sem compromisso.
+3. Termine convidando, com UMA pergunta: se faz sentido para ela marcar essa conversa.
 
-Máximo 5 linhas. Responda no formato JSON definido com etapa "disponibilidade".`;
+Máximo 7 linhas curtas, em dois ou três blocos. Responda no formato JSON definido com etapa "qualificando" e handoff false.`;
 }
 
 export async function generateInboundFirstContact({

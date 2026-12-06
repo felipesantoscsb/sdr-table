@@ -106,10 +106,15 @@ export const FRASES = {
 // ─── Respostas da página de perguntas da bio (/comece, aquisicao-table) ──────
 //
 // Desde dez/2026 o botão da bio não abre mais o WhatsApp direto: abre uma
-// página com três perguntas (o que já tentou, o que mais pesa, melhor horário)
-// e nome. As respostas NÃO vão para servidor nenhum: montam a mensagem que a
-// própria lead envia, com a frase da bio no topo. Ela continua escrevendo
-// primeiro, então nada aqui é contato frio.
+// página com as perguntas (o que já tentou, o que mais pesa, com as palavras
+// dela), nome e WhatsApp. As respostas montam a mensagem que a própria lead
+// envia, com a frase da bio no topo. O telefone vai também para o
+// /webhook/inbound/pagina, só para o resgate: se a mensagem não chegar, o
+// agente chama primeiro (ver paginaResgate.js).
+//
+// A página NÃO pergunta horário: turno e dias saem da conversa, quando ela
+// aceitar a pré-consulta. O agente continua qualificando e persuadindo; a
+// página só poupa as perguntas que ela já respondeu.
 //
 // Por que perguntar na página e não na conversa: medido em 06/12/2026, a bio no
 // WhatsApp agendava igual ao formulário antigo (~25%), mas só metade das
@@ -127,7 +132,6 @@ export const ROTULOS_PAGINA = {
   tentativas: 'ja tentei',
   padrao: 'o que mais pesa',
   relato: 'com minhas palavras',
-  horario: 'melhor horario',
 };
 
 // Ordem importa: o primeiro trecho que casar vence dentro de cada item.
@@ -156,13 +160,6 @@ const PADROES_PAGINA = [
   ['rotina', 'rotina'],
   ['saude', 'saude'],
 ];
-
-const TURNOS_PAGINA = { manha: 'manha', tarde: 'tarde', noite: 'noite' };
-const DIAS_PAGINA = {
-  segunda: 'seg', terca: 'ter', quarta: 'qua', quinta: 'qui', sexta: 'sex',
-  sabado: 'sab', domingo: 'dom', seg: 'seg', ter: 'ter', qua: 'qua', qui: 'qui',
-  sex: 'sex', sab: 'sab', dom: 'dom',
-};
 
 // Uma linha "Rótulo: valor". Procura o rótulo no texto normalizado de cada
 // linha, para sobreviver a emoji, aspas trocadas e acento comido.
@@ -195,8 +192,7 @@ export function extrairRespostasDaPagina(texto = '') {
   const brutoTentativas = linhaDoRotulo(linhas, ROTULOS_PAGINA.tentativas);
   const brutoPadrao = linhaDoRotulo(linhas, ROTULOS_PAGINA.padrao);
   const brutoRelato = linhaDoRotulo(linhas, ROTULOS_PAGINA.relato);
-  const brutoHorario = linhaDoRotulo(linhas, ROTULOS_PAGINA.horario);
-  if (brutoTentativas == null && brutoPadrao == null && brutoHorario == null) return null;
+  if (brutoTentativas == null && brutoPadrao == null) return null;
 
   const tentativas = [];
   for (const item of itensDaLista(brutoTentativas || '')) {
@@ -210,18 +206,6 @@ export function extrairRespostasDaPagina(texto = '') {
   const normPadrao = normalizarTexto(brutoPadrao || '');
   const padrao = normPadrao ? (PADROES_PAGINA.find(([trecho]) => normPadrao.includes(trecho))?.[1] || null) : null;
 
-  // Turnos antes de "nos dias", dias depois. Separar evita que "qualquer dia"
-  // vire também "qualquer turno".
-  const [parteTurnos, parteDias = ''] = String(brutoHorario || '').split(/nos dias:?/i);
-  const turnos = [...new Set(itensDaLista(parteTurnos || '')
-    .map(t => Object.keys(TURNOS_PAGINA).find(k => t.includes(k)))
-    .filter(Boolean).map(k => TURNOS_PAGINA[k]))];
-  const dias = /\bqualquer\b/.test(normalizarTexto(parteDias))
-    ? ['qualquer']
-    : [...new Set(itensDaLista(parteDias)
-      .map(d => DIAS_PAGINA[d.split(' ')[0]] || DIAS_PAGINA[d])
-      .filter(Boolean))];
-
   const nomeBruto = String(texto).match(/meu nome (?:é|e)\s+([\p{L}' -]{2,40})/iu)?.[1] || '';
   const nome = nomeBruto.trim().split(/\s+/)[0] || '';
 
@@ -231,13 +215,9 @@ export function extrairRespostasDaPagina(texto = '') {
     tentativas: tentativasLimpas,
     padrao,
     relato,
-    turnos,
-    dias,
-    horarioTexto: (brutoHorario || '').trim(),
     nome,
     // "Só nada ainda": quem marcou que nunca tentou nada. Em 37 leads assim do
     // formulário antigo (jul-out/2026), nenhuma realizou a pré-consulta.
     soNadaAinda: tentativasLimpas.length === 1 && tentativasLimpas[0] === 'nenhum',
-    disponibilidadeCompleta: turnos.length > 0 && dias.length > 0,
   };
 }
