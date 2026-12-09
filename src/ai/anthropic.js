@@ -12,6 +12,9 @@ import {
   parseGeneratedReply,
   sanitizeConversationHistory,
 } from './replyResult.js';
+import {
+  normalizarRespostaConsultaEvelyn, contextoConsultaEvelyn, instrucaoPrimeiraConsultaEvelyn,
+} from '../inbound/consultaEvelyn.js';
 
 const client = new Anthropic({ apiKey: config.anthropic.apiKey });
 
@@ -1170,4 +1173,50 @@ export function normalizarRespostaInbound(bruto, qualificacaoAnterior, disponibi
     disponibilidadeNaoEstruturada: handoff && soTexto,
     mensagensDoAgente,
   };
+}
+
+// ─── Modo consulta_evelyn (primeira consulta com a Evelyn, R$ 600) ──────────
+//
+// Mesmo número e mesma conversa do inbound, prompt e travas próprios. As
+// travas e o contexto moram em src/inbound/consultaEvelyn.js (puro, testado
+// sem LLM); aqui só a chamada ao modelo.
+
+const CONSULTA_EVELYN_PROMPT = readFileSync(
+  join(__dirname, '../../config/prompts/consulta-evelyn.txt'),
+  'utf-8'
+);
+
+export async function generateConsultaEvelynFirst({ mensagemDela = '', nome = '', temRespostas = false, resgate = false } = {}) {
+  const resposta = await client.messages.create({
+    model: config.anthropic.model,
+    max_tokens: 1000,
+    system: CONSULTA_EVELYN_PROMPT,
+    messages: [{
+      role: 'user',
+      content: `${instrucaoPrimeiraConsultaEvelyn({ mensagemDela, nome, temRespostas, resgate })}\n${contextoHorario()}`,
+    }],
+  });
+  return normalizarRespostaConsultaEvelyn(anthropicText(resposta), { linkEnviado: false, precoApresentado: false });
+}
+
+export async function generateConsultaEvelynReply({
+  historico = [], mensagem, nome = '', respostasPagina = '',
+  mensagensDoAgente = 0, linkEnviado = false, precoApresentado = false, assumida = false,
+} = {}) {
+  const resposta = await client.messages.create({
+    model: config.anthropic.model,
+    max_tokens: 1200,
+    system: CONSULTA_EVELYN_PROMPT,
+    messages: [
+      ...sanitizeConversationHistory(historico),
+      { role: 'user', content: `
+${contextoConsultaEvelyn({ nome, respostasPagina, mensagensDoAgente, linkEnviado, precoApresentado, assumida })}
+${contextoHorario()}
+
+Mensagem dela agora: "${mensagem}"
+
+Responda no formato JSON definido.` },
+    ],
+  });
+  return normalizarRespostaConsultaEvelyn(anthropicText(resposta), { linkEnviado, precoApresentado });
 }

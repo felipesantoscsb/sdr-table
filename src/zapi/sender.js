@@ -390,6 +390,9 @@ const INBOUND_ROTULO_MOTIVO = {
   fora_do_roteiro:     '❓ Perguntou algo que o agente não soube responder',
   ja_paciente:         '⚠️ Diz que já é paciente ou já tem acompanhamento',
   erro_tecnico:        '🔧 Falha técnica do agente — assumir a conversa',
+  // Funil da primeira consulta com a Evelyn (modo consulta_evelyn).
+  venda_primeira_consulta_evelyn: '💰 Venda realizada primeira consulta Evelyn Liu',
+  quer_outra_opcao:    '🔀 Não quis a consulta com a Evelyn e pediu outra opção',
 };
 
 const INBOUND_ORIGEM_ROTULO = {
@@ -397,6 +400,7 @@ const INBOUND_ORIGEM_ROTULO = {
   story:   'Story',
   bio:     'Bio / perfil',
   direto:  'Link direto',
+  evelyn:  'Página da primeira consulta com a Evelyn (R$ 600)',
 };
 
 /**
@@ -428,15 +432,19 @@ export async function notifyInbound({
         // Ela disse quando pode, só não coube nos campos. Mostrar as palavras
         // dela é melhor que dizer "não mapeada" com a resposta na mão.
         ? `🗓️ *Disponibilidade (nas palavras dela):*\n   "${disponibilidade.texto.slice(0, 300)}"`
-        : `🗓️ *Disponibilidade:* não chegou a ser mapeada`,
+        // No funil da Evelyn não se pergunta disponibilidade: ela paga antes
+        // e a Karina combina o horário depois.
+        : origem === 'evelyn' ? null : `🗓️ *Disponibilidade:* não chegou a ser mapeada`,
     ``,
     qualificacao.dor_texto ? `💬 *O que ela trouxe:*\n"${qualificacao.dor_texto.slice(0, 400)}"` : null,
     briefing ? `\n📋 *Briefing:*\n${briefing}` : null,
     textoDaLead ? `\n💬 Última mensagem: "${String(textoDaLead).slice(0, 300)}"` : null,
     ``,
-    temAgenda
-      ? `➡️ Ela JÁ FOI AVISADA que você chama de outro número, com as opções de horário.`
-      : `➡️ Assuma a conversa pelo número do inbound.`,
+    motivo === 'venda_primeira_consulta_evelyn'
+      ? `➡️ Confira o pagamento no InfinitePay e agende com a Evelyn. Ela JÁ FOI AVISADA que você chama de outro número para marcar o dia e o horário.`
+      : temAgenda
+        ? `➡️ Ela JÁ FOI AVISADA que você chama de outro número, com as opções de horário.`
+        : `➡️ Assuma a conversa pelo número do inbound.`,
     `🔗 https://wa.me/${limpo}`,
   ].filter(l => l !== null);
 
@@ -452,7 +460,9 @@ export async function notifyInboundNova({ phone, origem, ctwa }) {
     ctwa?.sourceId ? `🎯 Anúncio: ${ctwa.sourceId}` : null,
     `🔗 https://wa.me/${limpo}`,
     ``,
-    `O agente está qualificando. Você é chamada quando tiver disponibilidade mapeada.`,
+    origem === 'evelyn'
+      ? `O agente está apresentando a primeira consulta com a Evelyn (R$ 600). Você é chamada quando ela pagar.`
+      : `O agente está qualificando. Você é chamada quando tiver disponibilidade mapeada.`,
   ].filter(l => l !== null);
   await sendToAll(lines.join('\n'), { skipDelay: true });
 }

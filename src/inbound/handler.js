@@ -16,7 +16,11 @@
 import {
   generateInboundFirstContact, generateInboundReply,
   fundirQualificacaoInbound, fundirDisponibilidadeInbound,
+  generateConsultaEvelynFirst, generateConsultaEvelynReply,
 } from '../ai/anthropic.js';
+import {
+  MODO_CONSULTA_EVELYN, ORIGEM_CONSULTA_EVELYN, MOTIVO_VENDA_EVELYN, RESPOSTA_COMPROVANTE,
+} from './consultaEvelyn.js';
 import { extrairRespostasDaPagina } from './entry.js';
 import {
   setInboundMode, getInboundState, setInboundState, addMessage,
@@ -173,6 +177,11 @@ async function executarHandoff({ phone, nome, origem, r, campos, textoDaLead = '
     phone, tipo: 'handoff', source: `inbound_${origem}`,
     nome, score: r.score, motivo: r.handoffMotivo,
   });
+  if (r.handoffMotivo === MOTIVO_VENDA_EVELYN) {
+    // Card em pré-consulta NÃO: a Evelyn não faz pré-consulta. A venda vai
+    // para a Karina pelo aviso, e o carimbo acima leva o motivo para o Hub.
+    console.log(`💰 [consulta-evelyn] venda informada por ${phone}`);
+  }
   console.log(`🟢 [inbound] handoff ${r.handoffMotivo} para ${phone}`);
 }
 
@@ -344,6 +353,12 @@ export async function iniciarInbound({ phone, origem = 'direto', ctwa = null, me
   const ok = await setInboundMode(phone, { nome: null, whatsapp: phone, origem, ctwa, source: `inbound_${origem}` });
   if (!ok) return { ok: false, motivo: 'bloqueado' };
 
+  // Funil da primeira consulta com a Evelyn: modo próprio desde a abertura.
+  if (origem === ORIGEM_CONSULTA_EVELYN) {
+    await limparPaginaPendente(phone, mensagemOriginal).catch(() => {});
+    return abrirConsultaEvelyn({ phone, origem, ctwa, mensagemOriginal, resgate: resgatePagina });
+  }
+
   // Veio da página de perguntas da bio: a primeira mensagem já traz as
   // respostas. Caminho próprio, para o agente não perguntar de novo.
   const pagina = retomada ? null : extrairRespostasDaPagina(mensagemOriginal);
@@ -440,7 +455,7 @@ export async function assumirInbound({ phone, contexto = '', origem = 'direto' }
  * do SDR: score por formulário, branch Evelyn e oferta de Protocolo Raiz por
  * tier não se aplicam a quem chegou sem preencher nada.
  */
-export async function conduzirInbound({ phone, mensagem, history = [] }) {
+export async function conduzirInbound({ phone, mensagem, history = [], temImagem = false }) {
   if (!inboundAtivo()) {
     console.log(`[inbound] desligado — resposta de ${phone} ignorada`);
     return { ok: false, motivo: 'desligado' };
@@ -469,6 +484,10 @@ export async function conduzirInbound({ phone, mensagem, history = [] }) {
     });
     console.log(`🛑 [inbound] teto de turnos em ${phone}`);
     return { ok: false, motivo: 'teto_turnos' };
+  }
+
+  if (estado.modo === MODO_CONSULTA_EVELYN) {
+    return conduzirConsultaEvelyn({ phone, mensagem, history, estado, leadData, turnos, temImagem });
   }
 
   const r = await generateInboundReply({
@@ -602,5 +621,195 @@ export async function conduzirInbound({ phone, mensagem, history = [] }) {
   }
 
   console.log(`[inbound] ${phone} → etapa ${r.etapa} · score ${r.score} · completa ${r.qualificacao.completa}`);
+  return r;
+}
+
+// ─── Modo consulta_evelyn: primeira consulta com a Evelyn (R$ 600) ──────────
+//
+// Mesma conversa de inbound (guardas, fila, repasse em handoff, teto de
+// turnos), outro roteiro: acolhe, apresenta a consulta, manda o link quando
+// ela quiser e, quando ela disser que pagou (ou mandar o comprovante), passa
+// para a Karina com o motivo da venda. Não oferece pré-consulta e não agenda:
+// travas em consultaEvelyn.js.
+
+const producaoEvelyn = {
+  gerarPrimeira: generateConsultaEvelynFirst,
+  gerarResposta: generateConsultaEvelynReply,
+};
+let depEvelyn = { ...producaoEvelyn };
+export function setConsultaEvelynTestDependencies(overrides = {}) { depEvelyn = { ...producaoEvelyn, ...overrides }; }
+export function resetConsultaEvelynTestDependencies() { depEvelyn = { ...producaoEvelyn }; }
+
+// O que a Karina lê no briefing da venda, além do que o modelo escreveu.
+function briefingEvelyn(estado = {}, extra = '') {
+  return [
+    extra,
+    estado.respostasPagina ? `Respostas da página:\n${estado.respostasPagina}` : null,
+    estado.resgatePagina ? 'Ela não mandou a mensagem da página; o agente chamou primeiro.' : null,
+  ].filter(Boolean).join('\n');
+}
+
+async function abrirConsultaEvelyn({ phone, origem, ctwa, mensagemOriginal, resgate = false }) {
+  const pagina = extrairRespostasDaPagina(mensagemOriginal);
+  const nome = pagina?.nome || null;
+  const respostasPagina = pagina ? respostasLegiveis(mensagemOriginal) : '';
+  // O que ela marcou na página vira a qualificação do card no Hub, no mesmo
+  // formato de qualquer outro inbound.
+  const qualificacao = pagina
+    ? fundirQualificacaoInbound({}, { padrao: pagina.padrao || 'nao_informado', tentativas: pagina.tentativas, dor_texto: pagina.relato })
+    : {};
+
+  await addMessage(phone, 'user', resgate
+    ? `[Respostas que ela deixou na página da consulta com a Evelyn. Ela não enviou esta mensagem pelo WhatsApp; quem chamou primeiro fomos nós.]\n${mensagemOriginal}`
+    : mensagemOriginal).catch(() => {});
+  await setInboundState(phone, {
+    modo: MODO_CONSULTA_EVELYN, pagina: !!pagina, resgatePagina: resgate, respostasPagina,
+    qualificacao, linkEnviado: false, precoApresentado: false, etapa: 'acolhimento',
+    ...(nome ? { nome } : {}),
+  });
+
+  const r = await depEvelyn.gerarPrimeira({ mensagemDela: mensagemOriginal, nome, temRespostas: !!pagina, resgate });
+  // Primeira mensagem nunca é handoff. Se o modelo falhou ou furou uma trava
+  // logo na abertura, nada sai: a Karina é avisada e assume.
+  if (!r.ok || !r.leadMessage || r.violacao) {
+    console.error(`[consulta-evelyn] primeira mensagem inválida p/ ${phone} (${r.violacao || 'vazia'}) — nada enviado`);
+    await notifyInbound({
+      nome, phone, origem, motivo: 'erro_tecnico', textoDaLead: mensagemOriginal,
+      briefing: resgate
+        ? 'O agente falhou ao chamar quem respondeu a página da consulta com a Evelyn. Ninguém falou com ela ainda.'
+        : 'O agente falhou ao responder quem veio da página da consulta com a Evelyn. Ela está esperando resposta.',
+    }).catch(() => {});
+    return { ok: false, motivo: 'erro_geracao' };
+  }
+
+  const envio = await enviarComGuarda(phone, r.leadMessage, { nome, origem });
+  if (!envio.enviado) return { ok: false, motivo: 'barrado_pela_guarda' };
+  await addMessage(phone, 'assistant', r.leadMessage).catch(() => {});
+  await setInboundState(phone, {
+    mensagensDoAgente: 1, turnos: 0, ultimaRespostaEm: new Date().toISOString(),
+    etapa: r.linkEnviado ? 'link_enviado' : (r.etapa === 'encerrada' ? 'oferta' : r.etapa),
+    linkEnviado: r.linkEnviado,
+    precoApresentado: r.precoApresentado === true,
+  });
+
+  garantirLeadCaptacaoNoHub({ leadData: camposParaOHub({ nome, phone, origem, qualificacao, score: 0, tier: 'warm' }), phone })
+    .catch(err => console.warn(`[consulta-evelyn] card não criado no Hub para ${phone}: ${err.message}`));
+  registrarEtapa({ phone, tipo: 'conversa_iniciada', source: `inbound_${origem}` });
+  notifyInboundNova({ phone, origem, ctwa }).catch(() => {});
+
+  console.log(`✅ [consulta-evelyn] conversa aberta com ${phone}${resgate ? ' (RESGATE)' : ''}`);
+  return { ok: true, modo: MODO_CONSULTA_EVELYN, resgate, mensagemEnviada: r.leadMessage };
+}
+
+async function conduzirConsultaEvelyn({ phone, mensagem, history = [], estado = {}, leadData = {}, turnos, temImagem = false }) {
+  const origem = estado.origem || ORIGEM_CONSULTA_EVELYN;
+  const nomeAtual = leadData.nome || estado.nome || null;
+  if (turnos === 1) registrarEtapa({ phone, tipo: 'primeira_resposta', source: `inbound_${origem}` });
+
+  // Comprovante: depois do link, foto ou documento é pagamento. Resposta fixa,
+  // venda para a Karina conferir. Sem LLM.
+  if (temImagem) {
+    const r = {
+      ok: true, leadMessage: RESPOSTA_COMPROVANTE, handoff: true, handoffMotivo: MOTIVO_VENDA_EVELYN,
+      etapa: 'pago', score: estado.score ?? null, tier: estado.tier || 'hot',
+      sdrBriefing: briefingEvelyn(estado, 'Mandou o comprovante (imagem/documento) depois do link. Conferir o pagamento no InfinitePay e agendar a primeira consulta com a Evelyn.'),
+      qualificacao: estado.qualificacao, disponibilidade: {},
+    };
+    await addMessage(phone, 'user', '[comprovante enviado]').catch(() => {});
+    const envio = await enviarComGuarda(phone, r.leadMessage, { nome: nomeAtual, origem });
+    if (envio.enviado) await addMessage(phone, 'assistant', r.leadMessage).catch(() => {});
+    await setInboundState(phone, { etapa: 'pago' });
+    await executarHandoff({
+      phone, nome: nomeAtual, origem, r, textoDaLead: '[comprovante]',
+      campos: camposParaOHub({ nome: nomeAtual, phone, origem, qualificacao: estado.qualificacao, score: r.score, tier: r.tier }),
+    });
+    return r;
+  }
+
+  // O histórico guardado vai SEM a fala de agora, que entra no prompt com o
+  // estado; depois ela é gravada, para a próxima rodada lembrar o que ela disse.
+  const r = await depEvelyn.gerarResposta({
+    historico: history,
+    mensagem,
+    nome: nomeAtual || '',
+    respostasPagina: estado.respostasPagina || '',
+    mensagensDoAgente: estado.mensagensDoAgente || 0,
+    linkEnviado: estado.linkEnviado === true,
+    precoApresentado: estado.precoApresentado === true,
+    assumida: estado.assumida === true,
+  });
+  await addMessage(phone, 'user', mensagem).catch(() => {});
+
+  const nome = r.nome || nomeAtual || null;
+  await setInboundState(phone, {
+    etapa: r.etapa,
+    linkEnviado: r.linkEnviado === true,
+    precoApresentado: r.precoApresentado === true,
+    mensagensDoAgente: (estado.mensagensDoAgente || 0) + (r.leadMessage ? 1 : 0),
+    ultimaRespostaEm: r.leadMessage ? new Date().toISOString() : (estado.ultimaRespostaEm || null),
+    ...(r.nome && !nomeAtual ? { nome: r.nome } : {}),
+  });
+
+  const campos = camposParaOHub({
+    nome, phone, origem, qualificacao: estado.qualificacao, score: estado.score, tier: estado.tier || 'warm',
+  });
+  if (r.nome && !nomeAtual) {
+    garantirLeadCaptacaoNoHub({ leadData: campos, phone })
+      .catch(err => console.warn(`[consulta-evelyn] card não atualizado para ${phone}: ${err.message}`));
+  }
+
+  if (r.redflag) {
+    if (r.leadMessage) {
+      await sendInboundMessage(phone, r.leadMessage).catch(() => {});
+      await addMessage(phone, 'assistant', r.leadMessage).catch(() => {});
+    }
+    await setHandedOff(phone);
+    await notifyInbound({
+      nome, phone, origem, motivo: 'pediu_humano', textoDaLead: mensagem,
+      briefing: `🔴 SINAL DE SOFRIMENTO — atender com prioridade.\n${r.redflagMotivo || ''}`,
+    }).catch(() => {});
+    console.log(`🚨 [consulta-evelyn] red flag em ${phone}`);
+    return r;
+  }
+
+  if (!r.ok) {
+    await setHandedOff(phone);
+    await notifyInbound({
+      nome, phone, origem, motivo: 'erro_tecnico', textoDaLead: mensagem,
+      briefing: briefingEvelyn(estado, 'O agente não conseguiu gerar resposta válida. Ela está esperando.'),
+    }).catch(() => {});
+    return r;
+  }
+
+  if (r.leadMessage) {
+    const envio = await enviarComGuarda(phone, r.leadMessage, { nome, origem });
+    if (!envio.enviado) return { ...r, barradoPelaGuarda: true };
+    await addMessage(phone, 'assistant', r.leadMessage).catch(() => {});
+  }
+
+  if (r.handoff) {
+    await executarHandoff({
+      phone, nome, origem, textoDaLead: mensagem, campos,
+      r: {
+        ...r, score: estado.score ?? null, tier: estado.tier || 'warm',
+        qualificacao: estado.qualificacao, disponibilidade: {},
+        sdrBriefing: briefingEvelyn(estado, [
+          r.handoffMotivo === MOTIVO_VENDA_EVELYN
+            ? 'Disse que pagou a primeira consulta com a Evelyn (R$ 600). Conferir o pagamento no InfinitePay e agendar.'
+            : null,
+          r.sdrBriefing,
+        ].filter(Boolean).join('\n')),
+      },
+    });
+    return r;
+  }
+
+  if (r.etapa === 'encerrada') {
+    await deactivateLead(phone).catch(() => {});
+    registrarEtapa({ phone, tipo: 'desqualificada', source: `inbound_${origem}`, nome, motivo: 'nao_quis_consulta_evelyn' });
+    console.log(`[consulta-evelyn] ${phone} encerrou a conversa`);
+  }
+
+  console.log(`[consulta-evelyn] ${phone} → etapa ${r.etapa} · link ${r.linkEnviado ? 'enviado' : 'não enviado'}`);
   return r;
 }

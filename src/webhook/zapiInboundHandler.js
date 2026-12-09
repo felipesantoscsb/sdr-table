@@ -38,6 +38,7 @@ import { sendInboundMessage } from '../zapi/senderInbound.js';
 import { audioDoPayload, transcrever, transcricaoDisponivel, PEDIDO_DE_TEXTO } from '../inbound/transcricao.js';
 import { jaProcessada, registrarEntrada, travarAbertura, destravarAbertura } from '../inbound/guardas.js';
 import { notifyInbound } from '../zapi/sender.js';
+import { ehComprovanteConsultaEvelyn } from '../inbound/consultaEvelyn.js';
 
 import { dentroDoHorario, podeResponderAgora } from '../horario.js';
 const HUB_OPS_URL = process.env.ZAPI_INBOUND_FALLBACK_URL
@@ -208,6 +209,17 @@ export async function handleZapiInbound(req, res) {
         registrarDecisao('repasse_em_handoff');
       console.log(`[zapi-inbound] ${phone} em handoff — repassando para o Hub`);
         await repassarParaOHub(body);
+        return;
+      }
+
+      // Consulta com a Evelyn: foto ou documento depois do link é o
+      // comprovante. Vai para o agente (resposta fixa + venda para a Karina),
+      // não para o repasse, onde ninguém diria a ela o que acontece agora.
+      const estadoAtual = await getInboundState(phone).catch(() => ({}));
+      if (ehComprovanteConsultaEvelyn(body, estadoAtual)) {
+        registrarDecisao('comprovante_consulta_evelyn');
+        console.log(`[zapi-inbound] comprovante da consulta com a Evelyn de ${phone}`);
+        await conduzirInbound({ phone, mensagem: texto || '[comprovante]', history: await getHistory(phone), temImagem: true });
         return;
       }
 
