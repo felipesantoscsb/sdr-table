@@ -137,7 +137,7 @@ const resposta = (o) => JSON.stringify({
   leadMessage: '', nome: '', etapa: 'oferta', handoff: false, handoffMotivo: '',
   redflag: false, redflagMotivo: '', sdrBriefing: '', ...o,
 });
-const CHECKOUT = 'https://checkout.infinitepay.io/tableclinic/dciMMUtcdk';
+const CHECKOUT = 'https://checkout.infinitepay.io/tableclinic/m6aWHyDZSU';
 
 // ─── 1. Entrada e contrato ──────────────────────────────────────────────────
 
@@ -204,6 +204,11 @@ test('link que não é o checkout não sai: vira handoff com resposta segura', (
   assert.equal(r.leadMessage, ev.RESPOSTA_SEGURA);
   assert.equal(r.handoff, true);
   assert.equal(r.handoffMotivo, 'fora_do_roteiro');
+});
+
+test('o checkout antigo (sem página de obrigado) não sai mais', () => {
+  assert.equal(ev.CONSULTA_EVELYN.checkout, 'https://checkout.infinitepay.io/tableclinic/m6aWHyDZSU');
+  assert.equal(ev.violacaoConsultaEvelyn('Aqui está: https://checkout.infinitepay.io/tableclinic/dciMMUtcdk'), 'link_desconhecido');
 });
 
 test('valor diferente de R$ 600 não sai', () => {
