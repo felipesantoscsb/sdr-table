@@ -28,7 +28,7 @@ export const ORIGEM_CONSULTA_EVELYN = 'evelyn';
 export const CONSULTA_EVELYN = {
   valor: 600,
   valorTexto: 'R$ 600',
-  checkout: 'https://checkout.infinitepay.io/tableclinic/dciMMUtcdk',
+  checkout: 'https://checkout.infinitepay.io/tableclinic/m6aWHyDZSU',
 };
 
 // Motivo da venda: o código que viaja para o Hub (inbound_eventos.handoff_motivo,
