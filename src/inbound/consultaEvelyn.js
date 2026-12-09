@@ -60,6 +60,11 @@ const RE_PRE_CONSULTA = /pr[eé][\s-]?consulta/i;
 // Frase que NEGA a pré-consulta ("a Evelyn não faz pré-consulta") é a resposta
 // certa quando ela pergunta; só oferecer é proibido.
 const RE_NEGA_PRE = /\bn[aã]o\s+(?:faz|fazemos|tem|temos|existe|oferece|oferecemos|trabalha|h[aá])\b/i;
+// O agente disse que vai passar para a equipe, mas não marcou o handoff (visto
+// no teste com o modelo real em 09/12/2026: "prefiro confirmar com a equipe"
+// e seguiu vendendo). Promessa de equipe sem handoff deixa a lead esperando
+// alguém que nunca é avisado.
+const RE_PROMETEU_EQUIPE = /\b(?:confirmar|verificar|checar|ver)\s+(?:isso\s+|aqui\s+)?com\s+a\s+equipe\b|\bvou\s+(?:chamar|pedir\s+(?:pra|para))\s+(?:a\s+)?(?:equipe|karina|algu[eé]m)\b|\ba\s+karina\s+vai\s+(?:te\s+)?(?:falar|explicar|responder|tirar)/i;
 const RE_AGENDOU = /\b(?:agendei|agendad[ao]s?|marquei|marcad[ao]s?\s+(?:para|pra)|fica\s+marcad[ao]|est[aá]\s+marcad[ao]|confirmad[ao]\s+(?:para|pra)|reservei|reservad[ao])\b/i;
 
 function urlLimpa(u) {
@@ -149,6 +154,14 @@ export function normalizarRespostaConsultaEvelyn(bruto, anterior = {}) {
     handoff = true;
     // Uma venda real não deixa de ser venda porque a despedida saiu torta.
     if (handoffMotivo !== MOTIVO_VENDA_EVELYN) handoffMotivo = 'fora_do_roteiro';
+  }
+
+  if (!handoff && leadMessage && RE_PROMETEU_EQUIPE.test(leadMessage)) {
+    console.warn(`[consulta-evelyn] prometeu a equipe sem handoff, forçando: "${leadMessage.slice(0, 120)}"`);
+    handoff = true;
+    handoffMotivo = 'fora_do_roteiro';
+    sdrBriefing = ['O agente disse que ia confirmar com a equipe: ela fez uma pergunta que ele não sabe responder.', sdrBriefing]
+      .filter(Boolean).join('\n');
   }
 
   const linkEnviado = anterior.linkEnviado === true || contemCheckout(leadMessage);

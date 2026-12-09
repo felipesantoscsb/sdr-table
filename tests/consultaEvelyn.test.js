@@ -247,6 +247,24 @@ test('venda sem link enviado na conversa não é venda: uma pessoa confere', () 
   assert.match(r.sdrBriefing, /link da consulta não foi enviado/);
 });
 
+test('prometer a equipe sem marcar handoff vira handoff (visto com o modelo real)', () => {
+  const r = ev.normalizarRespostaConsultaEvelyn(resposta({
+    leadMessage: 'Essa eu prefiro confirmar com a equipe pra não te passar nada errado, Ana. A Karina vai te falar sobre isso quando entrar em contato. Quer que eu mande o link?',
+    etapa: 'oferta', handoff: false,
+  }));
+  assert.equal(r.handoff, true);
+  assert.equal(r.handoffMotivo, 'fora_do_roteiro');
+  assert.match(r.sdrBriefing, /não sabe responder/);
+});
+
+test('falar da Karina no pós-venda ou no link não dispara handoff à toa', () => {
+  const r = ev.normalizarRespostaConsultaEvelyn(resposta({
+    leadMessage: `Aqui está: ${CHECKOUT}\n\nAssim que o pagamento cair, a Karina, que cuida da agenda da Evelyn, te chama de outro número pra marcar o dia e o horário.`,
+    etapa: 'link_enviado',
+  }), { linkEnviado: false });
+  assert.equal(r.handoff, false);
+});
+
 test('motivo inventado pelo modelo vira fora_do_roteiro', () => {
   const r = ev.normalizarRespostaConsultaEvelyn(resposta({
     leadMessage: 'Vou chamar a equipe.', handoff: true, handoffMotivo: 'duvida_convenio',
