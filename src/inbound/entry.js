@@ -17,6 +17,12 @@
 // específico: resposta de pesquisa não acerta isso por acidente.
 const NUCLEO = 'quero saber mais sobre o acompanhamento da table clinic';
 
+// Núcleo da frase do funil da primeira consulta com a Evelyn (R$ 600, dez/2026).
+// CONTRATO com public/js/comece-mensagem.js do aquisicao-table (FRASES.evelyn
+// lá): a página monta a frase, o agente casa este trecho. Tem teste dos dois
+// lados com o mesmo texto de exemplo.
+const NUCLEO_EVELYN = 'primeira consulta com a evelyn';
+
 // Normaliza para comparar: sem acento, sem caixa, sem pontuação, espaço único.
 // A pessoa pode editar a frase no WhatsApp antes de mandar, e o celular dela
 // pode trocar as aspas.
@@ -73,6 +79,14 @@ export function detectarEntrada(body = {}, texto = '') {
   const norm = normalizarTexto(texto);
   const temNucleo = norm.includes(NUCLEO);
 
+  // Funil da primeira consulta com a Evelyn (página /consulta-evelyn): frase
+  // própria, origem própria, e o agente entra no modo consulta_evelyn. Só vale
+  // quando a frase da Table NÃO está na mensagem, para um relato da bio que
+  // cite a Evelyn não trocar a lead de funil.
+  if (!temNucleo && norm.includes(NUCLEO_EVELYN)) {
+    return { match: true, origem: 'evelyn', ctwa, viaReferral: false };
+  }
+
   if (!temNucleo && !ctwa) return { match: false, origem: null, ctwa: null };
 
   let origem = null;
@@ -87,6 +101,7 @@ export function detectarEntrada(body = {}, texto = '') {
 }
 
 export const NUCLEO_FRASE = NUCLEO;
+export const NUCLEO_FRASE_EVELYN = NUCLEO_EVELYN;
 
 // Frases prontas para montar os links. Mantidas aqui porque o link do anúncio
 // e o matcher têm de mudar juntos: se divergirem, a lead cai no repasse.
@@ -101,6 +116,8 @@ export const FRASES = {
   site:    'Oi! Quero saber mais sobre o acompanhamento da Table Clinic',
   blog:    'Oi! Vim pelo blog e quero saber mais sobre o acompanhamento da Table Clinic',
   tiktok:  'Oi! Vim pelo TikTok e quero saber mais sobre o acompanhamento da Table Clinic',
+  // Funil da primeira consulta com a Evelyn: entra no modo consulta_evelyn.
+  evelyn:  'Oi! Quero saber mais sobre a primeira consulta com a Evelyn Liu.',
 };
 
 // ─── Respostas da página de perguntas da bio (/comece, aquisicao-table) ──────

@@ -1,0 +1,222 @@
+// Modo consulta_evelyn: o agente do inbound vendendo a PRIMEIRA CONSULTA COM A
+// EVELYN LIU (R$ 600), para quem veio da página /consulta-evelyn do
+// aquisicao-table (dez/2026).
+//
+// Não é agente novo: é um modo da conversa de inbound. A lead chega pelo mesmo
+// número (5511963934151), com a frase própria da página (origem `evelyn`,
+// entry.js), e daí em diante o handler usa este prompt e estas travas em vez
+// da qualificação para a pré-consulta.
+//
+// Regras do Felipe que mandam aqui:
+//   - a Evelyn NÃO faz pré-consulta: a pessoa paga antes. O agente nunca
+//     oferece pré-consulta e nunca agenda sem pagamento;
+//   - R$ 600, abatidos se ela seguir para um acompanhamento maior;
+//   - depois da venda, handoff para a Karina com o motivo
+//     "venda realizada primeira consulta Evelyn Liu";
+//   - não sabe responder, handoff.
+//
+// O que é garantido em CÓDIGO e não no prompt (mesma lição de 14/10/2026 do
+// inbound: prompt não é mecanismo de segurança): link, valor, pré-consulta,
+// agenda e o motivo da venda. A mensagem que fura uma dessas travas não sai;
+// vira handoff com uma resposta segura.
+
+import { humanizarPontuacao } from '../ai/replyResult.js';
+
+export const MODO_CONSULTA_EVELYN = 'consulta_evelyn';
+export const ORIGEM_CONSULTA_EVELYN = 'evelyn';
+
+export const CONSULTA_EVELYN = {
+  valor: 600,
+  valorTexto: 'R$ 600',
+  checkout: 'https://checkout.infinitepay.io/tableclinic/dciMMUtcdk',
+};
+
+// Motivo da venda: o código que viaja para o Hub (inbound_eventos.handoff_motivo,
+// VARCHAR(40)) e o rótulo que a Karina lê no aviso, com as palavras do Felipe.
+export const MOTIVO_VENDA_EVELYN = 'venda_primeira_consulta_evelyn';
+export const ROTULO_VENDA_EVELYN = 'venda realizada primeira consulta Evelyn Liu';
+
+const ETAPAS = ['acolhimento', 'oferta', 'link_enviado', 'pago', 'encerrada'];
+// Motivos que o modelo pode pedir. Qualquer outro vira fora_do_roteiro: se ele
+// inventou um motivo, ele não sabia o que fazer, e "não sabe, handoff".
+const MOTIVOS = [MOTIVO_VENDA_EVELYN, 'quer_outra_opcao', 'fora_do_roteiro', 'pediu_humano', 'ja_paciente'];
+
+// Mensagem que sai no lugar de uma resposta que furou uma trava. Não promete
+// prazo (pode ser madrugada) e não repete o que o modelo errou.
+export const RESPOSTA_SEGURA = 'Essa eu prefiro confirmar com a equipe pra não te passar nada errado. '
+  + 'A Karina, que cuida da agenda da Evelyn, vai falar com você por aqui de outro número, tá?';
+
+// Comprovante (foto ou PDF depois do link): não passa pela LLM. Conferir
+// pagamento é trabalho humano, e foto de corpo ou exame o agente não comenta.
+export const RESPOSTA_COMPROVANTE = 'Recebi, obrigada! A Karina, que cuida da agenda da Evelyn, '
+  + 'confere aqui e te chama de outro número pra marcar o dia e o horário da sua consulta. '
+  + 'Fica de olho que a mensagem dela vem de um número diferente deste, tá?';
+
+// ─── Travas ────────────────────────────────────────────────────────────────
+
+const RE_URL = /\b(?:https?:\/\/|www\.)[^\s<>"']+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|br|io|app|link|me|net|org)(?:\/[^\s<>"']*)?/gi;
+const RE_VALOR = /R\$\s*([\d.]+(?:,\d{1,2})?)/gi;
+const RE_PRE_CONSULTA = /pr[eé][\s-]?consulta/i;
+// Frase que NEGA a pré-consulta ("a Evelyn não faz pré-consulta") é a resposta
+// certa quando ela pergunta; só oferecer é proibido.
+const RE_NEGA_PRE = /\bn[aã]o\s+(?:faz|fazemos|tem|temos|existe|oferece|oferecemos|trabalha|h[aá])\b/i;
+const RE_AGENDOU = /\b(?:agendei|agendad[ao]s?|marquei|marcad[ao]s?\s+(?:para|pra)|fica\s+marcad[ao]|est[aá]\s+marcad[ao]|confirmad[ao]\s+(?:para|pra)|reservei|reservad[ao])\b/i;
+
+function urlLimpa(u) {
+  return String(u).replace(/[).,!?;:]+$/, '').replace(/^www\./i, 'https://www.');
+}
+
+/** O que a mensagem tem de errado, ou null. Exportada para teste. */
+export function violacaoConsultaEvelyn(texto = '') {
+  const t = String(texto || '');
+  for (const m of t.matchAll(RE_URL)) {
+    const u = urlLimpa(m[0]);
+    if (u !== CONSULTA_EVELYN.checkout) return 'link_desconhecido';
+  }
+  for (const m of t.matchAll(RE_VALOR)) {
+    const n = Number(m[1].replace(/\./g, '').replace(',', '.'));
+    if (n !== CONSULTA_EVELYN.valor) return 'valor_inventado';
+  }
+  if (RE_PRE_CONSULTA.test(t) && !RE_NEGA_PRE.test(t)) return 'ofereceu_pre_consulta';
+  if (RE_AGENDOU.test(t)) return 'agendou_sem_pagamento';
+  return null;
+}
+
+export function contemCheckout(texto = '') {
+  return String(texto || '').includes(CONSULTA_EVELYN.checkout);
+}
+
+/**
+ * Foto ou documento no meio da conversa da Evelyn, depois que o link foi
+ * enviado: é o comprovante. Antes do link não é (pode ser foto de corpo,
+ * exame), e segue o caminho de sempre: repasse para uma pessoa.
+ */
+export function ehComprovanteConsultaEvelyn(body = {}, estado = {}) {
+  if (estado?.modo !== MODO_CONSULTA_EVELYN || estado?.linkEnviado !== true) return false;
+  return !!(body.image || body.document || body.imageMessage || body.documentMessage);
+}
+
+// ─── Normalização da resposta do modelo ────────────────────────────────────
+
+/**
+ * Valida a saída do modelo e aplica as travas. Exportada para teste, sem LLM.
+ * `anterior`: { linkEnviado } do estado da conversa.
+ */
+export function normalizarRespostaConsultaEvelyn(bruto, anterior = {}) {
+  let p;
+  try {
+    p = JSON.parse(String(bruto || '').replace(/```json|```/gi, '').trim());
+    if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('formato');
+  } catch {
+    console.error('[consulta-evelyn] IA não devolveu JSON válido:', String(bruto || '').slice(0, 200));
+    return {
+      ok: false, leadMessage: '', nome: '', etapa: 'acolhimento',
+      handoff: true, handoffMotivo: 'erro_tecnico', redflag: false, redflagMotivo: '',
+      sdrBriefing: '', linkEnviado: anterior.linkEnviado === true, violacao: null,
+    };
+  }
+
+  // Travessão e marcador de lista saem no código: o prompt pede, mas pedir não
+  // segura formatação (ver humanizarPontuacao).
+  let leadMessage = typeof p.leadMessage === 'string' ? humanizarPontuacao(p.leadMessage.trim()) : '';
+  let etapa = ETAPAS.includes(p.etapa) ? p.etapa : 'oferta';
+  const motivoBruto = typeof p.handoffMotivo === 'string' ? p.handoffMotivo.trim() : '';
+  let handoff = p.handoff === true || etapa === 'pago';
+  let handoffMotivo = handoff ? (MOTIVOS.includes(motivoBruto) ? motivoBruto : 'fora_do_roteiro') : '';
+  let sdrBriefing = typeof p.sdrBriefing === 'string' ? p.sdrBriefing.trim() : '';
+
+  // `etapa: 'pago'` é venda, com ou sem o booleano e o motivo do modelo (a
+  // mesma armadilha do "pronta" do inbound: a etapa ele marca, a flag não).
+  if (etapa === 'pago') handoffMotivo = MOTIVO_VENDA_EVELYN;
+
+  // Venda só depois do link. Sem link nesta conversa, "já paguei" é outra
+  // coisa (outro produto, outro canal, engano): uma pessoa confere.
+  if (handoffMotivo === MOTIVO_VENDA_EVELYN && anterior.linkEnviado !== true) {
+    handoffMotivo = 'fora_do_roteiro';
+    etapa = 'oferta';
+    sdrBriefing = ['Diz que pagou, mas o link da consulta não foi enviado nesta conversa. Conferir.', sdrBriefing]
+      .filter(Boolean).join('\n');
+  }
+
+  // Travas na mensagem. Furou, a mensagem não sai: vai a resposta segura e a
+  // conversa passa para a Karina.
+  const violacao = leadMessage ? violacaoConsultaEvelyn(leadMessage) : null;
+  if (violacao) {
+    console.warn(`[consulta-evelyn] mensagem barrada (${violacao}): "${leadMessage.slice(0, 160)}"`);
+    sdrBriefing = [`O agente travou a própria resposta (${violacao}) e passou a conversa para você.`, sdrBriefing]
+      .filter(Boolean).join('\n');
+    leadMessage = RESPOSTA_SEGURA;
+    handoff = true;
+    // Uma venda real não deixa de ser venda porque a despedida saiu torta.
+    if (handoffMotivo !== MOTIVO_VENDA_EVELYN) handoffMotivo = 'fora_do_roteiro';
+  }
+
+  const linkEnviado = anterior.linkEnviado === true || contemCheckout(leadMessage);
+  if (!handoff && contemCheckout(leadMessage) && etapa !== 'encerrada') etapa = 'link_enviado';
+
+  return {
+    ok: true,
+    leadMessage,
+    nome: typeof p.nome === 'string' ? p.nome.trim().split(/\s+/)[0] : '',
+    etapa,
+    handoff,
+    handoffMotivo,
+    redflag: p.redflag === true,
+    redflagMotivo: typeof p.redflagMotivo === 'string' ? p.redflagMotivo.trim() : '',
+    sdrBriefing,
+    linkEnviado,
+    violacao,
+  };
+}
+
+// ─── Contexto e instruções para o modelo ───────────────────────────────────
+
+/** Estado apurado pelo sistema, a cada mensagem. Exportada para teste. */
+export function contextoConsultaEvelyn({
+  nome = '', respostasPagina = '', mensagensDoAgente = 0, linkEnviado = false, assumida = false,
+} = {}) {
+  return [
+    'ESTADO DESTA CONVERSA (apurado pelo sistema, não pelo modelo):',
+    nome ? `Nome: ${nome}` : 'Nome: ainda não informado',
+    `Mensagens que você já enviou: ${mensagensDoAgente}`,
+    respostasPagina
+      ? `O que ela respondeu na página antes de chegar aqui (não pergunte de novo):\n${respostasPagina}`
+      : 'Ela não respondeu as perguntas da página.',
+    linkEnviado
+      ? 'O LINK DE PAGAMENTO JÁ FOI ENVIADO nesta conversa. Não mande de novo, a não ser que ela peça. Se ela disser que pagou, é a venda: siga a seção DEPOIS DO PAGAMENTO.'
+      : 'O link de pagamento ainda NÃO foi enviado. Se ela disser que pagou, não é desta consulta: handoff com motivo fora_do_roteiro.',
+    assumida
+      ? 'ATENÇÃO: esta conversa foi iniciada por uma PESSOA da equipe. NÃO se apresente de novo; continue de onde ela parou.'
+      : '',
+  ].filter(Boolean).join('\n');
+}
+
+/** Instrução da primeira mensagem. Exportada para teste. */
+export function instrucaoPrimeiraConsultaEvelyn({ mensagemDela = '', nome = '', temRespostas = false, resgate = false } = {}) {
+  const abertura = resgate
+    ? `Uma pessoa respondeu as perguntas da página da primeira consulta com a Evelyn e deixou o WhatsApp dela, mas a mensagem que a página montou NÃO chegou até nós. Você vai chamar primeiro. Estas são as respostas dela:
+
+"${String(mensagemDela).slice(0, 1200)}"
+
+Comece se apresentando em UMA frase como da equipe da Evelyn Liu, dizendo que recebeu as respostas que ela deixou na página. Sem cobrar e sem dizer que ela "não mandou".`
+    : `Uma pessoa chegou pela página da primeira consulta com a Evelyn e mandou esta primeira mensagem:
+
+"${String(mensagemDela).slice(0, 1200)}"`;
+
+  const corpo = temRespostas
+    ? `Ela já respondeu o que tentou e o que mais pesa${/com minhas palavras/i.test(mensagemDela) ? ', e contou com as palavras dela' : ''}. NÃO pergunte isso de novo.
+Esta é a mensagem de ACOLHIMENTO E OFERTA, seguindo a seção PRIMEIRA MENSAGEM:
+1. Uma frase que mostra que você leu o que ela contou, sem recitar.
+2. Como funciona a primeira consulta com a Evelyn, em duas frases: o valor (R$ 600), que é pago antes para garantir o horário, e que ele é abatido se ela seguir para um acompanhamento com a Evelyn depois.
+3. UMA pergunta: se ela quer que você mande o link para garantir a consulta.
+Não mande o link ainda.`
+    : `Ela não respondeu as perguntas da página. Acolha em uma frase e faça UMA pergunta aberta sobre o que a trouxe até a Evelyn agora. Não fale de valor ainda.`;
+
+  return `${abertura}
+
+${nome ? `O nome dela é ${nome}. Use.` : 'Ela não disse o nome. Não pergunte agora.'}
+
+${corpo}
+
+Máximo 7 linhas curtas, em dois ou três blocos. Responda no formato JSON definido, com handoff false.`;
+}
