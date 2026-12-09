@@ -664,7 +664,7 @@ async function abrirConsultaEvelyn({ phone, origem, ctwa, mensagemOriginal, resg
     : mensagemOriginal).catch(() => {});
   await setInboundState(phone, {
     modo: MODO_CONSULTA_EVELYN, pagina: !!pagina, resgatePagina: resgate, respostasPagina,
-    qualificacao, linkEnviado: false, etapa: 'acolhimento',
+    qualificacao, linkEnviado: false, precoApresentado: false, etapa: 'acolhimento',
     ...(nome ? { nome } : {}),
   });
 
@@ -689,6 +689,7 @@ async function abrirConsultaEvelyn({ phone, origem, ctwa, mensagemOriginal, resg
     mensagensDoAgente: 1, turnos: 0, ultimaRespostaEm: new Date().toISOString(),
     etapa: r.linkEnviado ? 'link_enviado' : (r.etapa === 'encerrada' ? 'oferta' : r.etapa),
     linkEnviado: r.linkEnviado,
+    precoApresentado: r.precoApresentado === true,
   });
 
   garantirLeadCaptacaoNoHub({ leadData: camposParaOHub({ nome, phone, origem, qualificacao, score: 0, tier: 'warm' }), phone })
@@ -734,6 +735,7 @@ async function conduzirConsultaEvelyn({ phone, mensagem, history = [], estado = 
     respostasPagina: estado.respostasPagina || '',
     mensagensDoAgente: estado.mensagensDoAgente || 0,
     linkEnviado: estado.linkEnviado === true,
+    precoApresentado: estado.precoApresentado === true,
     assumida: estado.assumida === true,
   });
   await addMessage(phone, 'user', mensagem).catch(() => {});
@@ -742,6 +744,7 @@ async function conduzirConsultaEvelyn({ phone, mensagem, history = [], estado = 
   await setInboundState(phone, {
     etapa: r.etapa,
     linkEnviado: r.linkEnviado === true,
+    precoApresentado: r.precoApresentado === true,
     mensagensDoAgente: (estado.mensagensDoAgente || 0) + (r.leadMessage ? 1 : 0),
     ultimaRespostaEm: r.leadMessage ? new Date().toISOString() : (estado.ultimaRespostaEm || null),
     ...(r.nome && !nomeAtual ? { nome: r.nome } : {}),

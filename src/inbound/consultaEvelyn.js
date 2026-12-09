@@ -64,6 +64,13 @@ const RE_NEGA_PRE = /\bn[aã]o\s+(?:faz|fazemos|tem|temos|existe|oferece|oferece
 // no teste com o modelo real em 09/12/2026: "prefiro confirmar com a equipe"
 // e seguiu vendendo). Promessa de equipe sem handoff deixa a lead esperando
 // alguém que nunca é avisado.
+// O preço vem na conversa, depois de gerar valor (a página não mostra). Saber
+// se ele já foi dito orienta o modelo e garante que o link nunca chegue sem o
+// valor do lado.
+const RE_PRECO = /R\$\s*600\b|\b600\s*reais\b|\bseiscentos\b/i;
+export function mencionaPreco(texto = '') { return RE_PRECO.test(String(texto || '')); }
+export const LEMBRETE_PRECO = 'A primeira consulta com a Evelyn é R$ 600, pagos antes pra garantir o horário, e esse valor é abatido se você seguir pro acompanhamento com ela.';
+
 const RE_PROMETEU_EQUIPE = /\b(?:confirmar|verificar|checar|ver)\s+(?:isso\s+|aqui\s+)?com\s+a\s+equipe\b|\bvou\s+(?:chamar|pedir\s+(?:pra|para))\s+(?:a\s+)?(?:equipe|karina|algu[eé]m)\b|\ba\s+karina\s+vai\s+(?:te\s+)?(?:falar|explicar|responder|tirar)/i;
 const RE_AGENDOU = /\b(?:agendei|agendad[ao]s?|marquei|marcad[ao]s?\s+(?:para|pra)|fica\s+marcad[ao]|est[aá]\s+marcad[ao]|confirmad[ao]\s+(?:para|pra)|reservei|reservad[ao])\b/i;
 
@@ -105,7 +112,7 @@ export function ehComprovanteConsultaEvelyn(body = {}, estado = {}) {
 
 /**
  * Valida a saída do modelo e aplica as travas. Exportada para teste, sem LLM.
- * `anterior`: { linkEnviado } do estado da conversa.
+ * `anterior`: { linkEnviado, precoApresentado } do estado da conversa.
  */
 export function normalizarRespostaConsultaEvelyn(bruto, anterior = {}) {
   let p;
@@ -117,7 +124,8 @@ export function normalizarRespostaConsultaEvelyn(bruto, anterior = {}) {
     return {
       ok: false, leadMessage: '', nome: '', etapa: 'acolhimento',
       handoff: true, handoffMotivo: 'erro_tecnico', redflag: false, redflagMotivo: '',
-      sdrBriefing: '', linkEnviado: anterior.linkEnviado === true, violacao: null,
+      sdrBriefing: '', linkEnviado: anterior.linkEnviado === true,
+      precoApresentado: anterior.precoApresentado === true, violacao: null,
     };
   }
 
@@ -164,6 +172,11 @@ export function normalizarRespostaConsultaEvelyn(bruto, anterior = {}) {
       .filter(Boolean).join('\n');
   }
 
+  if (contemCheckout(leadMessage) && anterior.precoApresentado !== true && !mencionaPreco(leadMessage)) {
+    console.warn('[consulta-evelyn] link sem o valor dito antes: valor acrescentado');
+    leadMessage = `${leadMessage}\n\n${LEMBRETE_PRECO}`;
+  }
+  const precoApresentado = anterior.precoApresentado === true || mencionaPreco(leadMessage);
   const linkEnviado = anterior.linkEnviado === true || contemCheckout(leadMessage);
   if (!handoff && contemCheckout(leadMessage) && etapa !== 'encerrada') etapa = 'link_enviado';
 
@@ -178,6 +191,7 @@ export function normalizarRespostaConsultaEvelyn(bruto, anterior = {}) {
     redflagMotivo: typeof p.redflagMotivo === 'string' ? p.redflagMotivo.trim() : '',
     sdrBriefing,
     linkEnviado,
+    precoApresentado,
     violacao,
   };
 }
@@ -186,7 +200,7 @@ export function normalizarRespostaConsultaEvelyn(bruto, anterior = {}) {
 
 /** Estado apurado pelo sistema, a cada mensagem. Exportada para teste. */
 export function contextoConsultaEvelyn({
-  nome = '', respostasPagina = '', mensagensDoAgente = 0, linkEnviado = false, assumida = false,
+  nome = '', respostasPagina = '', mensagensDoAgente = 0, linkEnviado = false, precoApresentado = false, assumida = false,
 } = {}) {
   return [
     'ESTADO DESTA CONVERSA (apurado pelo sistema, não pelo modelo):',
@@ -195,6 +209,9 @@ export function contextoConsultaEvelyn({
     respostasPagina
       ? `O que ela respondeu na página antes de chegar aqui (não pergunte de novo):\n${respostasPagina}`
       : 'Ela não respondeu as perguntas da página.',
+    precoApresentado
+      ? 'O valor da consulta JÁ FOI DITO nesta conversa. Não repita a oferta inteira a cada mensagem.'
+      : 'Você ainda NÃO disse o valor. Se ela respondeu a sua pergunta, esta é a SEGUNDA MENSAGEM: como é a consulta e o valor. Se ela perguntou o preço, diga agora, sem desviar.',
     linkEnviado
       ? 'O LINK DE PAGAMENTO JÁ FOI ENVIADO nesta conversa. Não mande de novo, a não ser que ela peça. Se ela disser que pagou, é a venda: siga a seção DEPOIS DO PAGAMENTO.'
       : 'O link de pagamento ainda NÃO foi enviado. Se ela disser que pagou, não é desta consulta: handoff com motivo fora_do_roteiro.',
@@ -218,11 +235,11 @@ Comece se apresentando em UMA frase como da equipe da Evelyn Liu, dizendo que re
 
   const corpo = temRespostas
     ? `Ela já respondeu o que tentou e o que mais pesa${/com minhas palavras/i.test(mensagemDela) ? ', e contou com as palavras dela' : ''}. NÃO pergunte isso de novo.
-Esta é a mensagem de ACOLHIMENTO E OFERTA, seguindo a seção PRIMEIRA MENSAGEM:
+Esta é a mensagem de ACOLHIMENTO E VALOR, seguindo a seção PRIMEIRA MENSAGEM:
 1. Uma frase que mostra que você leu o que ela contou, sem recitar.
-2. Como funciona a primeira consulta com a Evelyn, em duas frases: o valor (R$ 600), que é pago antes para garantir o horário, e que ele é abatido se ela seguir para um acompanhamento com a Evelyn depois.
-3. UMA pergunta: se ela quer que você mande o link para garantir a consulta.
-Não mande o link ainda.`
+2. Uma ou duas frases ligando o que ela contou ao jeito da Evelyn olhar para isso: não pela comida nem por dieta, mas pelo que vem antes da primeira garfada. Se ela já tentou coisas, o que ela tentou olhava para o prato.
+3. UMA pergunta aberta e leve para ela contar mais (há quanto tempo isso acontece, ou o que fez ela procurar a Evelyn agora).
+NÃO fale de valor nem de pagamento, e não mande link: o preço vem na próxima mensagem, depois que ela responder.`
     : `Ela não respondeu as perguntas da página. Acolha em uma frase e faça UMA pergunta aberta sobre o que a trouxe até a Evelyn agora. Não fale de valor ainda.`;
 
   return `${abertura}

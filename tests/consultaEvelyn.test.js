@@ -309,12 +309,45 @@ test('o aviso da Karina usa as palavras do Felipe para a venda', () => {
   assert.ok(ev.MOTIVO_VENDA_EVELYN.length <= 40, 'inbound_leads.handoff_motivo é VARCHAR(40) no Hub');
 });
 
-test('a primeira mensagem não manda link e já apresenta valor e abatimento', () => {
+test('a primeira mensagem gera valor: sem preço, sem link, com uma pergunta', () => {
   const i = ev.instrucaoPrimeiraConsultaEvelyn({ mensagemDela: EXEMPLO_EVELYN, nome: 'Ana', temRespostas: true });
-  assert.match(i, /R\$ 600/);
-  assert.match(i, /abatido/);
-  assert.match(i, /Não mande o link ainda/);
+  assert.match(i, /ACOLHIMENTO E VALOR/);
+  assert.match(i, /NÃO fale de valor nem de pagamento/);
+  assert.doesNotMatch(i, /R\$ 600/, 'o preço não vai na primeira mensagem');
   assert.match(i, /NÃO pergunte isso de novo/);
+  const semRespostas = ev.instrucaoPrimeiraConsultaEvelyn({ mensagemDela: FRASES.evelyn });
+  assert.match(semRespostas, /Não fale de valor ainda/);
+});
+
+test('o prompt manda o valor antes do preço, e o preço no máximo na segunda mensagem', () => {
+  const prompt = readFileSync(join(root, 'config/prompts/consulta-evelyn.txt'), 'utf-8');
+  assert.match(prompt, /PRIMEIRO O VALOR, DEPOIS O PREÇO/);
+  assert.match(prompt, /no máximo na sua segunda mensagem/);
+  assert.match(prompt, /responda NA HORA, sem desviar/, 'se ela pergunta o preço, ele vem');
+});
+
+test('o contexto diz ao modelo se o valor já foi dito', () => {
+  assert.match(ev.contextoConsultaEvelyn({ precoApresentado: false }), /ainda NÃO disse o valor/);
+  assert.match(ev.contextoConsultaEvelyn({ precoApresentado: true }), /JÁ FOI DITO/);
+});
+
+test('preço dito vira estado; link sem preço antes ganha o valor do lado', () => {
+  const comPreco = ev.normalizarRespostaConsultaEvelyn(resposta({
+    leadMessage: 'A primeira consulta é com a própria Evelyn, R$ 600, pagos antes. Quer que eu mande o link?', etapa: 'oferta',
+  }));
+  assert.equal(comPreco.precoApresentado, true);
+  const semPreco = ev.normalizarRespostaConsultaEvelyn(resposta({ leadMessage: 'Que bom, Ana! Me conta mais?', etapa: 'acolhimento' }));
+  assert.equal(semPreco.precoApresentado, false);
+
+  const linkCru = ev.normalizarRespostaConsultaEvelyn(resposta({ leadMessage: `Aqui está: ${CHECKOUT}`, etapa: 'link_enviado' }),
+    { linkEnviado: false, precoApresentado: false });
+  assert.ok(linkCru.leadMessage.endsWith(ev.LEMBRETE_PRECO));
+  assert.equal(linkCru.precoApresentado, true);
+  assert.equal(linkCru.violacao, null, 'o lembrete não fura a trava de valor');
+
+  const linkDepois = ev.normalizarRespostaConsultaEvelyn(resposta({ leadMessage: `Aqui está: ${CHECKOUT}`, etapa: 'link_enviado' }),
+    { linkEnviado: false, precoApresentado: true });
+  assert.equal(linkDepois.leadMessage, `Aqui está: ${CHECKOUT}`, 'valor já dito: o link vai sozinho');
 });
 
 // ─── 3. Conversa inteira ────────────────────────────────────────────────────
@@ -335,57 +368,70 @@ const aguardar = async (cond, ms = 3000) => {
   }
 };
 
-test('conversa da Evelyn: abre, manda o link, "paguei" vira venda para a Karina', async () => {
+test('conversa da Evelyn: valor, preço, link, "paguei" vira venda para a Karina', async () => {
   const phone = '5511955554444';
   const pedidos = [];
   const roteiro = [
-    resposta({ leadMessage: `Que bom! Aqui está o link pra garantir sua consulta com a Evelyn: ${CHECKOUT}\n\nAssim que o pagamento cair, a Karina te chama de outro número pra marcar o dia e o horário.`, etapa: 'link_enviado' }),
+    resposta({ leadMessage: 'Faz uns dois anos, depois que o trabalho apertou, faz sentido. A primeira consulta é com a própria Evelyn, sobre a sua história e o que está por trás da comida, e ela indica o caminho pro seu caso.\n\nO valor é R$ 600, pagos antes pra garantir o horário, e abatido se você seguir pro acompanhamento com ela. Quer que eu mande o link?', etapa: 'oferta' }),
+    resposta({ leadMessage: `Aqui está: ${CHECKOUT}\n\nAssim que o pagamento cair, a Karina te chama de outro número pra marcar o dia e o horário.`, etapa: 'link_enviado' }),
     resposta({ leadMessage: 'Que bom, Ana! A Karina, que cuida da agenda da Evelyn, vai te chamar aqui de outro número pra marcar o dia e o horário da sua consulta. Fica de olho, tá?', etapa: 'pago', handoff: true, handoffMotivo: ev.MOTIVO_VENDA_EVELYN, sdrBriefing: 'Ansiedade à noite. Pagou.' }),
   ];
   handler.setConsultaEvelynTestDependencies({
     gerarPrimeira: async (args) => {
       pedidos.push({ tipo: 'primeira', ...args });
       return ev.normalizarRespostaConsultaEvelyn(resposta({
-        leadMessage: 'Oi, Ana! Aqui é da equipe da Evelyn Liu. Chegar em casa exausta e descontar na geladeira é mais comum do que parece.\n\nA primeira consulta com a Evelyn é R$ 600, paga antes pra garantir o horário, e o valor é abatido se você seguir com ela depois. Quer que eu te mande o link?',
-        etapa: 'oferta',
-      }), { linkEnviado: false });
+        leadMessage: 'Oi, Ana! Aqui é da equipe da Evelyn Liu. Chegar em casa exausta e ir pra geladeira, depois de tanta coisa tentada, cansa. O que você tentou olhava pro prato; a Evelyn olha pro que vem antes.\n\nHá quanto tempo isso acontece?',
+        etapa: 'acolhimento',
+      }), { linkEnviado: false, precoApresentado: false });
     },
     gerarResposta: async (args) => {
       pedidos.push({ tipo: 'resposta', ...args });
-      return ev.normalizarRespostaConsultaEvelyn(roteiro.shift(), { linkEnviado: args.linkEnviado });
+      return ev.normalizarRespostaConsultaEvelyn(roteiro.shift(), { linkEnviado: args.linkEnviado, precoApresentado: args.precoApresentado });
     },
   });
 
   try {
-    // 1. Chega a mensagem da página.
+    // 1. Chega a mensagem da página: acolhe e gera valor, sem preço.
     await chega(phone, { text: { message: EXEMPLO_EVELYN } });
     let estado = await store.getInboundState(phone);
     assert.equal(estado.modo, 'consulta_evelyn');
     assert.equal(estado.origem, 'evelyn');
+    assert.equal(estado.precoApresentado, false);
     assert.equal(pedidos[0].temRespostas, true);
     assert.equal(pedidos[0].nome, 'Ana');
     const abertura = enviadasPara('inbound', phone);
     assert.equal(abertura.length, 1, 'a abertura sai pelo número do inbound');
-    assert.match(abertura[0].data.message, /R\$ 600/);
+    assert.doesNotMatch(abertura[0].data.message, /R\$/, 'preço não vai na primeira mensagem');
     assert.ok(!abertura[0].data.message.includes(CHECKOUT), 'link não vai na primeira mensagem');
     assert.ok(chamadas.some(c => /inbound\/event/.test(c.url) && c.data?.source === 'inbound_evelyn'),
       'o funil do Hub recebe a origem própria');
 
-    // 2. Ela quer o link.
-    await chega(phone, { text: { message: 'quero sim' } });
+    // 2. Ela responde: como é a consulta e o preço.
+    await chega(phone, { text: { message: 'uns dois anos, desde que o trabalho apertou' } });
     await aguardar(() => enviadasPara('inbound', phone).length === 2);
-    await aguardar(() => pedidos.length === 2);
-    assert.equal(pedidos[1].linkEnviado, false);
-    assert.ok(enviadasPara('inbound', phone)[1].data.message.includes(CHECKOUT));
+    assert.equal(pedidos[1].precoApresentado, false, 'o modelo sabe que o valor ainda não foi dito');
+    assert.match(enviadasPara('inbound', phone)[1].data.message, /R\$ 600/);
+    await new Promise(r => setTimeoutOriginal(r, 50));
+    estado = await store.getInboundState(phone);
+    assert.equal(estado.precoApresentado, true);
+
+    // 3. Ela quer o link.
+    await chega(phone, { text: { message: 'quero sim' } });
+    await aguardar(() => enviadasPara('inbound', phone).length === 3);
+    await aguardar(() => pedidos.length === 3);
+    assert.equal(pedidos[2].linkEnviado, false);
+    assert.equal(pedidos[2].precoApresentado, true);
+    assert.equal(enviadasPara('inbound', phone)[2].data.message.includes(ev.LEMBRETE_PRECO), false, 'valor já dito, não repete');
+    assert.ok(enviadasPara('inbound', phone)[2].data.message.includes(CHECKOUT));
     await new Promise(r => setTimeoutOriginal(r, 50));
     estado = await store.getInboundState(phone);
     assert.equal(estado.linkEnviado, true);
 
-    // 3. Ela pagou.
+    // 4. Ela pagou.
     await chega(phone, { text: { message: 'paguei!' } });
-    await aguardar(() => pedidos.length === 3 && enviadasPara('inbound', phone).length === 3);
+    await aguardar(() => pedidos.length === 4 && enviadasPara('inbound', phone).length === 4);
     await aguardar(() => chamadas.some(c => /inbound\/event/.test(c.url) && c.data?.motivo === ev.MOTIVO_VENDA_EVELYN));
-    assert.equal(pedidos[2].linkEnviado, true, 'o modelo sabe que o link já foi');
+    assert.equal(pedidos[3].linkEnviado, true, 'o modelo sabe que o link já foi');
 
     const aviso = enviadasPara('karina').map(c => c.data.message).find(m => /Venda realizada primeira consulta Evelyn Liu/.test(m));
     assert.ok(aviso, 'a Karina recebe o aviso com o motivo da venda');
@@ -399,7 +445,7 @@ test('conversa da Evelyn: abre, manda o link, "paguei" vira venda para a Karina'
     assert.ok(hist.some(m => m.role === 'user' && m.content === 'quero sim'));
     assert.ok(hist.some(m => m.role === 'user' && m.content === 'paguei!'));
 
-    // 4. Depois do handoff, o agente não fala mais: repasse para o Hub.
+    // 5. Depois do handoff, o agente não fala mais: repasse para o Hub.
     const antes = enviadasPara('inbound', phone).length;
     await chega(phone, { text: { message: 'obrigada!' } });
     assert.equal(enviadasPara('inbound', phone).length, antes);
@@ -420,7 +466,7 @@ test('comprovante em foto depois do link: resposta fixa e venda, sem LLM', async
       chamouModelo++;
       return ev.normalizarRespostaConsultaEvelyn(resposta({
         leadMessage: `Aqui está: ${CHECKOUT}`, etapa: 'link_enviado',
-      }), { linkEnviado: args.linkEnviado });
+      }), { linkEnviado: args.linkEnviado, precoApresentado: args.precoApresentado });
     },
   });
   try {

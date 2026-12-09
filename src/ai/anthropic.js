@@ -1196,12 +1196,12 @@ export async function generateConsultaEvelynFirst({ mensagemDela = '', nome = ''
       content: `${instrucaoPrimeiraConsultaEvelyn({ mensagemDela, nome, temRespostas, resgate })}\n${contextoHorario()}`,
     }],
   });
-  return normalizarRespostaConsultaEvelyn(anthropicText(resposta), { linkEnviado: false });
+  return normalizarRespostaConsultaEvelyn(anthropicText(resposta), { linkEnviado: false, precoApresentado: false });
 }
 
 export async function generateConsultaEvelynReply({
   historico = [], mensagem, nome = '', respostasPagina = '',
-  mensagensDoAgente = 0, linkEnviado = false, assumida = false,
+  mensagensDoAgente = 0, linkEnviado = false, precoApresentado = false, assumida = false,
 } = {}) {
   const resposta = await client.messages.create({
     model: config.anthropic.model,
@@ -1210,7 +1210,7 @@ export async function generateConsultaEvelynReply({
     messages: [
       ...sanitizeConversationHistory(historico),
       { role: 'user', content: `
-${contextoConsultaEvelyn({ nome, respostasPagina, mensagensDoAgente, linkEnviado, assumida })}
+${contextoConsultaEvelyn({ nome, respostasPagina, mensagensDoAgente, linkEnviado, precoApresentado, assumida })}
 ${contextoHorario()}
 
 Mensagem dela agora: "${mensagem}"
@@ -1218,5 +1218,5 @@ Mensagem dela agora: "${mensagem}"
 Responda no formato JSON definido.` },
     ],
   });
-  return normalizarRespostaConsultaEvelyn(anthropicText(resposta), { linkEnviado });
+  return normalizarRespostaConsultaEvelyn(anthropicText(resposta), { linkEnviado, precoApresentado });
 }
