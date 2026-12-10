@@ -213,6 +213,7 @@ test('a varredura pega a fila e trava cada número', async () => {
     enviar: async (phone) => { travas.push(`enviou ${phone}`); },
     agora: () => T0 + 21 * H,
     dentroDoHorario: () => true,
+    preencherFila: async () => { travas.push('fila inicial'); },
     safeKeys: async () => ['evelyn_followup:5581982929934'],
     travarAbertura: async (p) => { travas.push(`trava ${p}`); return true; },
     destravarAbertura: async (p) => { travas.push(`solta ${p}`); },
@@ -221,6 +222,21 @@ test('a varredura pega a fila e trava cada número', async () => {
     const feitos = await fu.verificarFollowupsEvelyn();
     assert.equal(feitos.length, 1);
     assert.equal(feitos[0].acao, 'enviado');
-    assert.deepEqual(travas, ['trava 5581982929934', 'enviou 5581982929934', 'solta 5581982929934']);
+    assert.deepEqual(travas, ['fila inicial', 'trava 5581982929934', 'enviou 5581982929934', 'solta 5581982929934']);
+  } finally { fu.resetFollowupEvelynTestDependencies(); }
+});
+
+test('fila inicial que falha não derruba a varredura e é tentada de novo', async () => {
+  let tentativas = 0;
+  fu.setFollowupEvelynTestDependencies({
+    dentroDoHorario: () => true,
+    preencherFila: async () => { tentativas++; if (tentativas === 1) throw new Error("Stream isn't writeable"); },
+    safeKeys: async () => [],
+  });
+  try {
+    await fu.verificarFollowupsEvelyn();
+    await fu.verificarFollowupsEvelyn();
+    await fu.verificarFollowupsEvelyn();
+    assert.equal(tentativas, 2, 'falhou na 1ª, deu certo na 2ª, e não roda mais');
   } finally { fu.resetFollowupEvelynTestDependencies(); }
 });
