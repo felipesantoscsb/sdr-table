@@ -250,3 +250,30 @@ ${corpo}
 
 Máximo 7 linhas curtas, em dois ou três blocos. Responda no formato JSON definido, com handoff false.`;
 }
+
+/**
+ * Instrução da retomada (follow-up) depois do silêncio dela. Exportada para
+ * teste. Ver src/inbound/followupEvelyn.js para quem recebe e quando.
+ */
+export function instrucaoFollowupConsultaEvelyn({ tipo = 'acolhimento', toque = 1, max = 1, nome = '', linkEnviado = false } = {}) {
+  const ultimo = toque >= max;
+  const porTipo = {
+    acolhimento: 'Ela não respondeu a sua pergunta. Retome em UMA frase algo que ela contou, com as palavras dela, e faça UMA pergunta aberta e leve (pode ser diferente da anterior). Sem preço e sem link.',
+    preco: ultimo
+      ? 'Esta é a ÚLTIMA retomada: se ela não responder, você não escreve mais. Diga, com leveza, que entende se não for o momento e que, se fizer sentido, é só chamar que você manda o link pra ela garantir a consulta com a Evelyn. Sem pergunta, sem repetir o valor, sem link.'
+      : 'Ela ouviu como é a consulta e o valor e não respondeu. Retome UMA coisa que ela contou, com as palavras dela, e pergunte de forma leve se ficou alguma dúvida ou se ela quer que você mande o link. Não repita a oferta inteira e não mande o link.',
+    link: 'Ela recebeu o link e não respondeu. Pergunte, de forma leve, se ela conseguiu abrir o link, e diga que, se já tiver pago, é só avisar por aqui que a Karina chama de outro número pra marcar o dia e o horário. Não mande o link de novo.',
+  };
+  return `RETOMADA (FOLLOW-UP), toque ${toque} de ${max}. Ela não respondeu a sua última mensagem, e é você quem escreve agora.
+
+${porTipo[tipo] || porTipo.acolhimento}
+
+Regras desta mensagem:
+- Curta: 1 a 3 linhas, um bloco só.
+${nome ? `- Use o nome dela (${nome}).\n` : ''}- Não cobre resposta: nada de "você sumiu", "não me respondeu", "estou esperando".
+- Sem urgência, sem "vagas acabando", sem desconto, sem condição especial.
+- Nada de pré-consulta, nada de agendar.${linkEnviado ? '\n- O link já foi enviado: não mande de novo.' : ''}
+- Não comece com "Oi" de novo como se fosse a primeira conversa.
+
+Responda no formato JSON definido, com handoff false e a mesma etapa em que a conversa está.`;
+}

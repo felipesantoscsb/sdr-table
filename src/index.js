@@ -14,6 +14,7 @@ import { inboundConfigStatus } from './zapi/senderInbound.js';
 import { handleBackfill } from './inbound/backfill.js';
 import { handleDiagnostico } from './inbound/diagnostico.js';
 import { handlePaginaBio, startPaginaResgateJob } from './inbound/paginaResgate.js';
+import { startFollowupEvelynJob } from './inbound/followupEvelyn.js';
 import { numerosDaEquipe } from './inbound/comandos.js';
 import { transcricaoDisponivel } from './inbound/transcricao.js';
 import { LIMITES } from './inbound/guardas.js';
@@ -253,6 +254,7 @@ Endpoints:
 
   startQuizCadenceJob();
   startPaginaResgateJob();
+  startFollowupEvelynJob();
   recoverPendingTimers().catch(err => console.error('❌ Erro na recovery de timers:', err.message));
   recoverPendingEvelynJourneys().then(total=>console.log(`✅ [recovery] ${total} Jornada(s) Evelyn pendente(s)`)).catch(err=>console.error('❌ Erro na recovery Evelyn:',err.message));
 

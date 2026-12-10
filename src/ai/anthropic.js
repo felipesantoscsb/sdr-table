@@ -14,6 +14,7 @@ import {
 } from './replyResult.js';
 import {
   normalizarRespostaConsultaEvelyn, contextoConsultaEvelyn, instrucaoPrimeiraConsultaEvelyn,
+  instrucaoFollowupConsultaEvelyn,
 } from '../inbound/consultaEvelyn.js';
 
 const client = new Anthropic({ apiKey: config.anthropic.apiKey });
@@ -1216,6 +1217,26 @@ ${contextoHorario()}
 Mensagem dela agora: "${mensagem}"
 
 Responda no formato JSON definido.` },
+    ],
+  });
+  return normalizarRespostaConsultaEvelyn(anthropicText(resposta), { linkEnviado, precoApresentado });
+}
+
+/** Retomada depois do silêncio dela (follow-up do modo consulta_evelyn). */
+export async function generateConsultaEvelynFollowup({
+  historico = [], nome = '', respostasPagina = '', tipo = 'acolhimento', toque = 1, max = 1,
+  linkEnviado = false, precoApresentado = false,
+} = {}) {
+  const resposta = await client.messages.create({
+    model: config.anthropic.model,
+    max_tokens: 800,
+    system: CONSULTA_EVELYN_PROMPT,
+    messages: [
+      ...sanitizeConversationHistory(historico),
+      { role: 'user', content: `
+${contextoConsultaEvelyn({ nome, respostasPagina, mensagensDoAgente: 1, linkEnviado, precoApresentado })}
+
+${instrucaoFollowupConsultaEvelyn({ tipo, toque, max, nome, linkEnviado })}` },
     ],
   });
   return normalizarRespostaConsultaEvelyn(anthropicText(resposta), { linkEnviado, precoApresentado });
