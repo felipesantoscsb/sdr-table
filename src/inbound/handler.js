@@ -31,6 +31,7 @@ import { sendInboundMessage, inboundConfigStatus } from '../zapi/senderInbound.j
 import { LIMITES } from './guardas.js';
 import { registrar as registrarEtapa } from './funil.js';
 import { limparPaginaPendente } from './paginaResgate.js';
+import { acompanharFollowupEvelyn } from './followupEvelyn.js';
 import { notifyInbound, notifyInboundNova } from '../zapi/sender.js';
 import {
   garantirLeadCaptacaoNoHub, migrarParaPreConsulta,
@@ -696,6 +697,7 @@ async function abrirConsultaEvelyn({ phone, origem, ctwa, mensagemOriginal, resg
     .catch(err => console.warn(`[consulta-evelyn] card não criado no Hub para ${phone}: ${err.message}`));
   registrarEtapa({ phone, tipo: 'conversa_iniciada', source: `inbound_${origem}` });
   notifyInboundNova({ phone, origem, ctwa }).catch(() => {});
+  acompanharFollowupEvelyn(phone).catch(() => {});
 
   console.log(`✅ [consulta-evelyn] conversa aberta com ${phone}${resgate ? ' (RESGATE)' : ''}`);
   return { ok: true, modo: MODO_CONSULTA_EVELYN, resgate, mensagemEnviada: r.leadMessage };
@@ -747,8 +749,12 @@ async function conduzirConsultaEvelyn({ phone, mensagem, history = [], estado = 
     precoApresentado: r.precoApresentado === true,
     mensagensDoAgente: (estado.mensagensDoAgente || 0) + (r.leadMessage ? 1 : 0),
     ultimaRespostaEm: r.leadMessage ? new Date().toISOString() : (estado.ultimaRespostaEm || null),
+    // Ela respondeu: o próximo silêncio recomeça a contagem dos toques
+    // (o teto da conversa inteira fica em followupsTotal).
+    followups: 0,
     ...(r.nome && !nomeAtual ? { nome: r.nome } : {}),
   });
+  acompanharFollowupEvelyn(phone).catch(() => {});
 
   const campos = camposParaOHub({
     nome, phone, origem, qualificacao: estado.qualificacao, score: estado.score, tier: estado.tier || 'warm',
