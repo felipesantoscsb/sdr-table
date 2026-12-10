@@ -17,7 +17,7 @@
 // paciente ou já comprou. Só no horário da equipe, como tudo que o SDR inicia.
 //
 // EVELYN_FOLLOWUP=false desliga sem deploy.
-import { safeGet, safeSet, safeDel, safeKeys, getRedis } from '../redis.js';
+import { safeSet, safeDel, safeKeys, getRedis } from '../redis.js';
 import {
   normalizePhone, isBlocked, isHandedOff, getHistory, getInboundState, setInboundState,
   getConversationMode, addMessage,
@@ -82,15 +82,16 @@ const k = {
 };
 
 const producao = {
-  safeGet, safeSet, safeDel, safeKeys, isBlocked, isHandedOff, getHistory, getInboundState, setInboundState,
+  safeSet, safeDel, safeKeys, isBlocked, isHandedOff, getHistory, getInboundState, setInboundState,
   getConversationMode, addMessage, dentroDoHorario, travarAbertura, destravarAbertura,
   verificarElegibilidade: verificarElegibilidadeContatoSdr,
   enviar: (phone, texto) => sendInboundMessage(phone, texto),
   gerarFollowup: async (args) => (await import('../ai/anthropic.js')).generateConsultaEvelynFollowup(args),
   agora: () => Date.now(),
+  preencherFila: () => preencherFilaUmaVez(),
 };
 let dep = { ...producao };
-export function setFollowupEvelynTestDependencies(o = {}) { dep = { ...producao, ...o }; }
+export function setFollowupEvelynTestDependencies(o = {}) { dep = { ...producao, ...o }; filaPreenchida = false; }
 export function resetFollowupEvelynTestDependencies() { dep = { ...producao }; }
 
 /** Põe a conversa na fila de retomada. Chamado a cada mensagem do agente neste modo. */
@@ -159,6 +160,10 @@ export async function processarFollowupEvelyn(phone) {
 }
 
 let rodando = false;
+// A fila inicial roda dentro da varredura, não na subida: o Redis conecta sob
+// demanda (lazyConnect) e um comando antes do "ready" falha. Foi o que
+// aconteceu no primeiro deploy (10/12/2026): "Stream isn't writeable".
+let filaPreenchida = false;
 
 /** Varre a fila. Fora do horário da equipe não faz nada. Exportada para teste. */
 export async function verificarFollowupsEvelyn() {
@@ -166,6 +171,14 @@ export async function verificarFollowupsEvelyn() {
   rodando = true;
   const feitos = [];
   try {
+    if (!filaPreenchida) {
+      try {
+        await dep.preencherFila();
+        filaPreenchida = true;
+      } catch (err) {
+        console.error('[followup-evelyn] fila inicial falhou, tento na próxima varredura:', err.message);
+      }
+    }
     for (const chave of await dep.safeKeys('evelyn_followup:*')) {
       const phone = chave.slice('evelyn_followup:'.length);
       if (!await dep.travarAbertura(phone)) continue;
@@ -189,8 +202,9 @@ export async function verificarFollowupsEvelyn() {
  * de cada uma decide o resto.
  */
 async function preencherFilaUmaVez() {
-  if (await safeGet(k.backfill)) return;
   const r = getRedis();
+  if (r.status === 'wait') await r.connect();
+  if (await r.get(k.backfill)) return;
   let cur = '0'; let n = 0;
   do {
     const [c, chaves] = await r.scan(cur, 'MATCH', 'conv:*', 'COUNT', 1000);
@@ -199,16 +213,15 @@ async function preencherFilaUmaVez() {
     const valores = await r.mget(chaves);
     for (let i = 0; i < chaves.length; i++) {
       if (!valores[i] || !valores[i].includes(MODO_CONSULTA_EVELYN)) continue;
-      await safeSet(k.fila(chaves[i].slice('conv:'.length)), '1', 'EX', TTL_SEG);
+      await r.set(k.fila(chaves[i].slice('conv:'.length)), '1', 'EX', TTL_SEG);
       n++;
     }
   } while (cur !== '0');
-  await safeSet(k.backfill, new Date().toISOString());
+  await r.set(k.backfill, new Date().toISOString());
   console.log(`[followup-evelyn] fila inicial: ${n} conversa(s) do modo da Evelyn`);
 }
 
 export function startFollowupEvelynJob() {
   console.log(`⏰ Follow-up da consulta com a Evelyn: ${followupLigado() ? 'ligado' : 'DESLIGADO'}`);
-  preencherFilaUmaVez().catch(err => console.error('[followup-evelyn] fila inicial falhou:', err.message));
   setInterval(() => verificarFollowupsEvelyn().catch(err => console.error('[followup-evelyn]', err.message)), CHECK_MS);
 }
