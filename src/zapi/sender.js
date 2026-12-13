@@ -393,6 +393,10 @@ const INBOUND_ROTULO_MOTIVO = {
   // Funil da primeira consulta com a Evelyn (modo consulta_evelyn).
   venda_primeira_consulta_evelyn: '💰 Venda realizada primeira consulta Evelyn Liu',
   quer_outra_opcao:    '🔀 Não quis a consulta com a Evelyn e pediu outra opção',
+  // A Ruptura (modo ruptura): a compra é na página; aqui é conferir e ajudar.
+  comprou_ruptura:     '💰 Disse que comprou A Ruptura',
+  pagamento_ruptura:   '💳 Precisa de ajuda para pagar A Ruptura',
+  quer_acompanhamento: '🤝 Veio pela Ruptura e quer o acompanhamento individual',
 };
 
 const INBOUND_ORIGEM_ROTULO = {
@@ -401,6 +405,7 @@ const INBOUND_ORIGEM_ROTULO = {
   bio:     'Bio / perfil',
   direto:  'Link direto',
   evelyn:  'Página da primeira consulta com a Evelyn (R$ 600)',
+  ruptura: 'Convite da Ruptura (botão Falar com a equipe)',
 };
 
 /**
@@ -434,7 +439,7 @@ export async function notifyInbound({
         ? `🗓️ *Disponibilidade (nas palavras dela):*\n   "${disponibilidade.texto.slice(0, 300)}"`
         // No funil da Evelyn não se pergunta disponibilidade: ela paga antes
         // e a Karina combina o horário depois.
-        : origem === 'evelyn' ? null : `🗓️ *Disponibilidade:* não chegou a ser mapeada`,
+        : (origem === 'evelyn' || origem === 'ruptura') ? null : `🗓️ *Disponibilidade:* não chegou a ser mapeada`,
     ``,
     qualificacao.dor_texto ? `💬 *O que ela trouxe:*\n"${qualificacao.dor_texto.slice(0, 400)}"` : null,
     briefing ? `\n📋 *Briefing:*\n${briefing}` : null,
@@ -442,6 +447,8 @@ export async function notifyInbound({
     ``,
     motivo === 'venda_primeira_consulta_evelyn'
       ? `➡️ Confira o pagamento no InfinitePay e agende com a Evelyn. Ela JÁ FOI AVISADA que você chama de outro número para marcar o dia e o horário.`
+      : motivo === 'comprou_ruptura'
+        ? `➡️ Confira a venda na Cakto e se ela entrou no grupo da turma. Ela JÁ FOI AVISADA que você chama de outro número.`
       : temAgenda
         ? `➡️ Ela JÁ FOI AVISADA que você chama de outro número, com as opções de horário.`
         : `➡️ Assuma a conversa pelo número do inbound.`,

@@ -17,11 +17,13 @@ import {
   generateInboundFirstContact, generateInboundReply,
   fundirQualificacaoInbound, fundirDisponibilidadeInbound,
   generateConsultaEvelynFirst, generateConsultaEvelynReply,
+  generateRupturaFirst, generateRupturaReply,
 } from '../ai/anthropic.js';
+import { MODO_RUPTURA, ORIGEM_RUPTURA, MOTIVO_COMPROU_RUPTURA, perfilDaFrase } from './ruptura.js';
 import {
   MODO_CONSULTA_EVELYN, ORIGEM_CONSULTA_EVELYN, MOTIVO_VENDA_EVELYN, RESPOSTA_COMPROVANTE,
 } from './consultaEvelyn.js';
-import { extrairRespostasDaPagina } from './entry.js';
+import { extrairRespostasDaPagina, normalizarTexto } from './entry.js';
 import {
   setInboundMode, getInboundState, setInboundState, addMessage,
   setHandedOff, isBlocked, normalizePhone, deactivateLead, getLeadData,
@@ -178,6 +180,9 @@ async function executarHandoff({ phone, nome, origem, r, campos, textoDaLead = '
     phone, tipo: 'handoff', source: `inbound_${origem}`,
     nome, score: r.score, motivo: r.handoffMotivo,
   });
+  if (r.handoffMotivo === MOTIVO_COMPROU_RUPTURA) {
+    console.log(`💰 [ruptura] compra informada por ${phone}`);
+  }
   if (r.handoffMotivo === MOTIVO_VENDA_EVELYN) {
     // Card em pré-consulta NÃO: a Evelyn não faz pré-consulta. A venda vai
     // para a Karina pelo aviso, e o carimbo acima leva o motivo para o Hub.
@@ -354,6 +359,11 @@ export async function iniciarInbound({ phone, origem = 'direto', ctwa = null, me
   const ok = await setInboundMode(phone, { nome: null, whatsapp: phone, origem, ctwa, source: `inbound_${origem}` });
   if (!ok) return { ok: false, motivo: 'bloqueado' };
 
+  // Botão "Falar com a equipe" dos modelos da Ruptura: modo próprio.
+  if (origem === ORIGEM_RUPTURA) {
+    return abrirRuptura({ phone, origem, ctwa, mensagemOriginal });
+  }
+
   // Funil da primeira consulta com a Evelyn: modo próprio desde a abertura.
   if (origem === ORIGEM_CONSULTA_EVELYN) {
     await limparPaginaPendente(phone, mensagemOriginal).catch(() => {});
@@ -485,6 +495,10 @@ export async function conduzirInbound({ phone, mensagem, history = [], temImagem
     });
     console.log(`🛑 [inbound] teto de turnos em ${phone}`);
     return { ok: false, motivo: 'teto_turnos' };
+  }
+
+  if (estado.modo === MODO_RUPTURA) {
+    return conduzirRuptura({ phone, mensagem, history, estado, leadData, turnos });
   }
 
   if (estado.modo === MODO_CONSULTA_EVELYN) {
@@ -817,5 +831,141 @@ async function conduzirConsultaEvelyn({ phone, mensagem, history = [], estado = 
   }
 
   console.log(`[consulta-evelyn] ${phone} → etapa ${r.etapa} · link ${r.linkEnviado ? 'enviado' : 'não enviado'}`);
+  return r;
+}
+
+// ─── Modo ruptura: A Ruptura (turma de 8 semanas com a Evelyn) ──────────────
+//
+// Quem chega aqui tocou em "Falar com a equipe" num modelo da Ruptura. Mesma
+// conversa de inbound (guardas, fila, repasse em handoff, teto de turnos),
+// outro roteiro: tira dúvidas, manda o link da página quando ela quiser e,
+// quando ela diz que comprou ou trava no pagamento, passa para a Karina. A
+// compra é na página; travas em ruptura.js.
+
+const producaoRuptura = { gerarPrimeira: generateRupturaFirst, gerarResposta: generateRupturaReply };
+let depRuptura = { ...producaoRuptura };
+export function setRupturaTestDependencies(overrides = {}) { depRuptura = { ...producaoRuptura, ...overrides }; }
+export function resetRupturaTestDependencies() { depRuptura = { ...producaoRuptura }; }
+
+const PERFIL_ROTULO = {
+  pr: 'Comprou o Protocolo Raiz (código JACOMECEI, R$ 297).',
+  valor: 'Fez pré-consulta e disse na pesquisa que o valor pesou.',
+  geral: 'Já passou pela Table (pré-consulta ou quiz).',
+};
+
+async function abrirRuptura({ phone, origem, ctwa, mensagemOriginal }) {
+  const perfil = perfilDaFrase(normalizarTexto(mensagemOriginal));
+  await addMessage(phone, 'user', mensagemOriginal).catch(() => {});
+  await setInboundState(phone, { modo: MODO_RUPTURA, perfil, linkEnviado: false, etapa: 'acolhimento' });
+
+  const r = await depRuptura.gerarPrimeira({ mensagemDela: mensagemOriginal, perfil });
+  // Primeira mensagem nunca é handoff. Falhou ou furou trava: nada sai, a
+  // Karina é avisada e assume.
+  if (!r.ok || !r.leadMessage || r.violacao) {
+    console.error(`[ruptura] primeira mensagem inválida p/ ${phone} (${r.violacao || 'vazia'}) — nada enviado`);
+    await notifyInbound({
+      phone, origem, motivo: 'erro_tecnico', textoDaLead: mensagemOriginal,
+      briefing: `O agente falhou ao responder quem tocou em "Falar com a equipe" no convite da Ruptura. ${PERFIL_ROTULO[perfil]} Ela está esperando resposta.`,
+    }).catch(() => {});
+    return { ok: false, motivo: 'erro_geracao' };
+  }
+
+  const envio = await enviarComGuarda(phone, r.leadMessage, { origem });
+  if (!envio.enviado) return { ok: false, motivo: 'barrado_pela_guarda' };
+  await addMessage(phone, 'assistant', r.leadMessage).catch(() => {});
+  await setInboundState(phone, {
+    mensagensDoAgente: 1, turnos: 0, ultimaRespostaEm: new Date().toISOString(),
+    etapa: r.linkEnviado ? 'link_enviado' : 'acolhimento',
+    linkEnviado: r.linkEnviado === true,
+  });
+
+  garantirLeadCaptacaoNoHub({ leadData: camposParaOHub({ nome: null, phone, origem, qualificacao: {}, score: 0, tier: 'warm' }), phone })
+    .catch(err => console.warn(`[ruptura] card não criado no Hub para ${phone}: ${err.message}`));
+  registrarEtapa({ phone, tipo: 'conversa_iniciada', source: `inbound_${origem}` });
+  notifyInboundNova({ phone, origem, ctwa }).catch(() => {});
+
+  console.log(`✅ [ruptura] conversa aberta com ${phone} (perfil ${perfil})`);
+  return { ok: true, modo: MODO_RUPTURA, perfil, mensagemEnviada: r.leadMessage };
+}
+
+async function conduzirRuptura({ phone, mensagem, history = [], estado = {}, leadData = {}, turnos }) {
+  const origem = estado.origem || ORIGEM_RUPTURA;
+  const perfil = estado.perfil || 'geral';
+  const nomeAtual = leadData.nome || estado.nome || null;
+  if (turnos === 1) registrarEtapa({ phone, tipo: 'primeira_resposta', source: `inbound_${origem}` });
+
+  const r = await depRuptura.gerarResposta({
+    historico: history,
+    mensagem,
+    nome: nomeAtual || '',
+    perfil,
+    mensagensDoAgente: estado.mensagensDoAgente || 0,
+    linkEnviado: estado.linkEnviado === true,
+    assumida: estado.assumida === true,
+  });
+  await addMessage(phone, 'user', mensagem).catch(() => {});
+
+  const nome = r.nome || nomeAtual || null;
+  await setInboundState(phone, {
+    etapa: r.etapa,
+    linkEnviado: r.linkEnviado === true,
+    mensagensDoAgente: (estado.mensagensDoAgente || 0) + (r.leadMessage ? 1 : 0),
+    ultimaRespostaEm: r.leadMessage ? new Date().toISOString() : (estado.ultimaRespostaEm || null),
+    ...(r.nome && !nomeAtual ? { nome: r.nome } : {}),
+  });
+
+  const campos = camposParaOHub({ nome, phone, origem, qualificacao: {}, score: null, tier: 'warm' });
+  if (r.nome && !nomeAtual) {
+    garantirLeadCaptacaoNoHub({ leadData: campos, phone })
+      .catch(err => console.warn(`[ruptura] card não atualizado para ${phone}: ${err.message}`));
+  }
+
+  if (r.redflag) {
+    if (r.leadMessage) {
+      await sendInboundMessage(phone, r.leadMessage).catch(() => {});
+      await addMessage(phone, 'assistant', r.leadMessage).catch(() => {});
+    }
+    await setHandedOff(phone);
+    await notifyInbound({
+      nome, phone, origem, motivo: 'pediu_humano', textoDaLead: mensagem,
+      briefing: `🔴 SINAL DE SOFRIMENTO — atender com prioridade.\n${r.redflagMotivo || ''}`,
+    }).catch(() => {});
+    console.log(`🚨 [ruptura] red flag em ${phone}`);
+    return r;
+  }
+
+  if (!r.ok) {
+    await setHandedOff(phone);
+    await notifyInbound({
+      nome, phone, origem, motivo: 'erro_tecnico', textoDaLead: mensagem,
+      briefing: `${PERFIL_ROTULO[perfil]} O agente não conseguiu gerar resposta válida. Ela está esperando.`,
+    }).catch(() => {});
+    return r;
+  }
+
+  if (r.leadMessage) {
+    const envio = await enviarComGuarda(phone, r.leadMessage, { nome, origem });
+    if (!envio.enviado) return { ...r, barradoPelaGuarda: true };
+    await addMessage(phone, 'assistant', r.leadMessage).catch(() => {});
+  }
+
+  if (r.handoff) {
+    await executarHandoff({
+      phone, nome, origem, textoDaLead: mensagem, campos,
+      r: {
+        ...r, score: null, tier: 'warm', qualificacao: {}, disponibilidade: {},
+        sdrBriefing: [PERFIL_ROTULO[perfil], r.sdrBriefing].filter(Boolean).join('\n'),
+      },
+    });
+    return r;
+  }
+
+  if (r.etapa === 'encerrada') {
+    await deactivateLead(phone).catch(() => {});
+    registrarEtapa({ phone, tipo: 'desqualificada', source: `inbound_${origem}`, nome, motivo: 'nao_quis_ruptura' });
+    console.log(`[ruptura] ${phone} encerrou a conversa`);
+  }
+
+  console.log(`[ruptura] ${phone} → etapa ${r.etapa} · link ${r.linkEnviado ? 'enviado' : 'não enviado'}`);
   return r;
 }

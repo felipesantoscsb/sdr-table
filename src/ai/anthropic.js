@@ -16,6 +16,9 @@ import {
   normalizarRespostaConsultaEvelyn, contextoConsultaEvelyn, instrucaoPrimeiraConsultaEvelyn,
   instrucaoFollowupConsultaEvelyn,
 } from '../inbound/consultaEvelyn.js';
+import {
+  normalizarRespostaRuptura, contextoRuptura, instrucaoPrimeiraRuptura,
+} from '../inbound/ruptura.js';
 
 const client = new Anthropic({ apiKey: config.anthropic.apiKey });
 
@@ -1240,4 +1243,45 @@ ${instrucaoFollowupConsultaEvelyn({ tipo, toque, max, nome, linkEnviado })}` },
     ],
   });
   return normalizarRespostaConsultaEvelyn(anthropicText(resposta), { linkEnviado, precoApresentado });
+}
+
+// ─── Modo ruptura (A Ruptura, turma de 8 semanas com a Evelyn) ──────────────
+//
+// Mesmo número e mesma conversa do inbound. Travas e contexto em
+// src/inbound/ruptura.js (puro, testado sem LLM); aqui só a chamada.
+
+const RUPTURA_PROMPT = readFileSync(
+  join(__dirname, '../../config/prompts/ruptura.txt'),
+  'utf-8'
+);
+
+export async function generateRupturaFirst({ mensagemDela = '', perfil = 'geral' } = {}) {
+  const resposta = await client.messages.create({
+    model: config.anthropic.model,
+    max_tokens: 900,
+    system: RUPTURA_PROMPT,
+    messages: [{ role: 'user', content: `${instrucaoPrimeiraRuptura({ mensagemDela, perfil })}\n${contextoHorario()}` }],
+  });
+  return normalizarRespostaRuptura(anthropicText(resposta), { perfil, linkEnviado: false });
+}
+
+export async function generateRupturaReply({
+  historico = [], mensagem, nome = '', perfil = 'geral', mensagensDoAgente = 0, linkEnviado = false, assumida = false,
+} = {}) {
+  const resposta = await client.messages.create({
+    model: config.anthropic.model,
+    max_tokens: 1000,
+    system: RUPTURA_PROMPT,
+    messages: [
+      ...sanitizeConversationHistory(historico),
+      { role: 'user', content: `
+${contextoRuptura({ nome, perfil, mensagensDoAgente, linkEnviado, assumida })}
+${contextoHorario()}
+
+Mensagem dela agora: "${mensagem}"
+
+Responda no formato JSON definido.` },
+    ],
+  });
+  return normalizarRespostaRuptura(anthropicText(resposta), { perfil, linkEnviado });
 }

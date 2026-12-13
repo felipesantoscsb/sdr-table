@@ -15,6 +15,8 @@
 // Núcleo distintivo da frase. É o que precisa aparecer na mensagem; o resto
 // (saudação antes, emoji depois) não importa. Deliberadamente longo e
 // específico: resposta de pesquisa não acerta isso por acidente.
+import { perfilDaFrase } from './ruptura.js';
+
 const NUCLEO = 'quero saber mais sobre o acompanhamento da table clinic';
 
 // Núcleo da frase do funil da primeira consulta com a Evelyn (R$ 600, dez/2026).
@@ -22,6 +24,14 @@ const NUCLEO = 'quero saber mais sobre o acompanhamento da table clinic';
 // lá): a página monta a frase, o agente casa este trecho. Tem teste dos dois
 // lados com o mesmo texto de exemplo.
 const NUCLEO_EVELYN = 'primeira consulta com a evelyn';
+
+// Núcleo da frase do botão "Falar com a equipe" dos modelos da Ruptura (turma
+// de 8 semanas, dez/2026). CONTRATO com aquisicao-table/src/ruptura.js
+// (FRASES_RUPTURA): o redirecionamento /ruptura/falar monta a frase, o agente
+// casa este trecho e lê o perfil pelo resto (ruptura.js, perfilDaFrase).
+// "A Primeira Ruptura" (o mapa de 7 dias) não casa: o trecho exige "sobre a
+// ruptura" logo depois de "saber mais".
+const NUCLEO_RUPTURA = 'quero saber mais sobre a ruptura';
 
 // Normaliza para comparar: sem acento, sem caixa, sem pontuação, espaço único.
 // A pessoa pode editar a frase no WhatsApp antes de mandar, e o celular dela
@@ -87,6 +97,11 @@ export function detectarEntrada(body = {}, texto = '') {
     return { match: true, origem: 'evelyn', ctwa, viaReferral: false };
   }
 
+  // Botão dos modelos da Ruptura: modo ruptura, com o perfil da frase.
+  if (!temNucleo && norm.includes(NUCLEO_RUPTURA)) {
+    return { match: true, origem: 'ruptura', perfil: perfilDaFrase(norm), ctwa, viaReferral: false };
+  }
+
   if (!temNucleo && !ctwa) return { match: false, origem: null, ctwa: null };
 
   let origem = null;
@@ -102,6 +117,16 @@ export function detectarEntrada(body = {}, texto = '') {
 
 export const NUCLEO_FRASE = NUCLEO;
 export const NUCLEO_FRASE_EVELYN = NUCLEO_EVELYN;
+export const NUCLEO_FRASE_RUPTURA = NUCLEO_RUPTURA;
+
+// As frases do botão da Ruptura, iguais às de aquisicao-table/src/ruptura.js.
+// Fora de FRASES de propósito: lá ficam as origens de captação (anúncio, bio,
+// story...); estas vêm de um disparo para quem já conhece a Table.
+export const FRASES_RUPTURA = {
+  pr:    'Oi! Comprei o Protocolo Raiz e quero saber mais sobre A Ruptura.',
+  valor: 'Oi! Quero saber mais sobre A Ruptura e as formas de pagamento.',
+  geral: 'Oi! Quero saber mais sobre A Ruptura.',
+};
 
 // Frases prontas para montar os links. Mantidas aqui porque o link do anúncio
 // e o matcher têm de mudar juntos: se divergirem, a lead cai no repasse.
