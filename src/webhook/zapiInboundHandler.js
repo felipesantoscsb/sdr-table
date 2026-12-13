@@ -201,6 +201,24 @@ export async function handleZapiInbound(req, res) {
 
     const jaTemConversa = await temConversaInbound(phone);
 
+    // ── 0. Botão "Falar com a equipe" dos modelos da Ruptura ─────────────────
+    // A frase é um pedido novo e explícito. Quem recebe o convite já passou
+    // pela Table, então quase sempre tem conversa antiga aqui (às vezes em
+    // handoff de meses atrás), e cairia no modo antigo ou no repasse. A frase
+    // abre o modo ruptura do zero; quem já está nele segue a conversa.
+    if (texto && inboundAtivo()) {
+      const entradaRuptura = detectarEntrada(body, texto);
+      if (entradaRuptura.match && entradaRuptura.origem === 'ruptura') {
+        const estadoRuptura = jaTemConversa ? await getInboundState(phone).catch(() => ({})) : {};
+        if (estadoRuptura.modo !== 'ruptura' || await isHandedOff(phone)) {
+          registrarDecisao('entrada_ruptura');
+          console.log(`🎯 [zapi-inbound] entrada da Ruptura de ${phone}${jaTemConversa ? ' (tinha conversa antiga)' : ''}`);
+          await iniciarInbound({ phone, origem: 'ruptura', ctwa: entradaRuptura.ctwa, mensagemOriginal: texto });
+          return;
+        }
+      }
+    }
+
     // ── 1. Conversa de inbound viva ──────────────────────────────────────────
     if (jaTemConversa) {
       if (await isHandedOff(phone)) {
