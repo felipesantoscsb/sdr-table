@@ -1255,18 +1255,18 @@ const RUPTURA_PROMPT = readFileSync(
   'utf-8'
 );
 
-export async function generateRupturaFirst({ mensagemDela = '', perfil = 'geral' } = {}) {
+export async function generateRupturaFirst({ mensagemDela = '', perfil = 'geral', clienteTable = false } = {}) {
   const resposta = await client.messages.create({
     model: config.anthropic.model,
     max_tokens: 900,
     system: RUPTURA_PROMPT,
-    messages: [{ role: 'user', content: `${instrucaoPrimeiraRuptura({ mensagemDela, perfil })}\n${contextoHorario()}` }],
+    messages: [{ role: 'user', content: `${instrucaoPrimeiraRuptura({ mensagemDela, perfil, clienteTable })}\n${contextoHorario()}` }],
   });
-  return normalizarRespostaRuptura(anthropicText(resposta), { perfil, linkEnviado: false });
+  return normalizarRespostaRuptura(anthropicText(resposta), { perfil, linkEnviado: false, mensagemDela, primeira: true });
 }
 
 export async function generateRupturaReply({
-  historico = [], mensagem, nome = '', perfil = 'geral', mensagensDoAgente = 0, linkEnviado = false, assumida = false,
+  historico = [], mensagem, nome = '', perfil = 'geral', mensagensDoAgente = 0, linkEnviado = false, assumida = false, clienteTable = false,
 } = {}) {
   const resposta = await client.messages.create({
     model: config.anthropic.model,
@@ -1275,7 +1275,7 @@ export async function generateRupturaReply({
     messages: [
       ...sanitizeConversationHistory(historico),
       { role: 'user', content: `
-${contextoRuptura({ nome, perfil, mensagensDoAgente, linkEnviado, assumida })}
+${contextoRuptura({ nome, perfil, mensagensDoAgente, linkEnviado, assumida, clienteTable })}
 ${contextoHorario()}
 
 Mensagem dela agora: "${mensagem}"
@@ -1283,5 +1283,5 @@ Mensagem dela agora: "${mensagem}"
 Responda no formato JSON definido.` },
     ],
   });
-  return normalizarRespostaRuptura(anthropicText(resposta), { perfil, linkEnviado });
+  return normalizarRespostaRuptura(anthropicText(resposta), { perfil, linkEnviado, mensagemDela: mensagem });
 }

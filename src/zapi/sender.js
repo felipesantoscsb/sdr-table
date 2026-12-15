@@ -395,7 +395,9 @@ const INBOUND_ROTULO_MOTIVO = {
   quer_outra_opcao:    '🔀 Não quis a consulta com a Evelyn e pediu outra opção',
   // A Ruptura (modo ruptura): a compra é na página; aqui é conferir e ajudar.
   comprou_ruptura:     '💰 Disse que comprou A Ruptura',
-  pagamento_ruptura:   '💳 Precisa de ajuda para pagar A Ruptura',
+  pagamento_ruptura:   '💳 Problema de pagamento, cobrança ou estorno (Ruptura)',
+  acesso_produto_anterior: '🚨 Reclama de acesso a um produto que já comprou',
+  assunto_clinico:     '🩺 Assunto clínico ou de saúde (veio pela Ruptura)',
   quer_acompanhamento: '🤝 Veio pela Ruptura e quer o acompanhamento individual',
 };
 
