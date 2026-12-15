@@ -109,7 +109,7 @@ export function rotuloRelativo(iso, agora = new Date()) {
  * dias e turnos. O inbound já entrega isso estruturado; o SDR do formulário
  * entrega texto livre em handoffTurno.
  */
-export function preferenciasDoTexto(texto = '') {
+export function preferenciasDoTexto(texto = '', agora = null) {
   const t = String(texto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const turnos = [];
   if (/\bmanha|cedo\b/.test(t)) turnos.push('manha');
@@ -123,7 +123,14 @@ export function preferenciasDoTexto(texto = '') {
   for (const [sigla, re] of mapa) if (re.test(t)) dias.push(sigla);
   if (/fim de semana|final de semana/.test(t)) dias.push('sab', 'dom');
   if (/dia(s)? de semana|dia(s)? util|dias uteis|durante a semana/.test(t)) dias.push('seg', 'ter', 'qua', 'qui', 'sex');
-  return { dias: [...new Set(dias)], turnos: [...new Set(turnos)] };
+  if (agora) {
+    const diaBrt = (deslocDias) => SIGLA_DIA[new Date(new Date(agora).getTime() + BRT_OFFSET_MS + deslocDias * 86400000).getUTCDay()];
+    if (/\bhoje\b/.test(t)) dias.push(diaBrt(0));
+    if (/depois de amanha/.test(t)) dias.push(diaBrt(2));
+    else if (/\bamanha\b/.test(t)) dias.push(diaBrt(1));
+  }
+  const qualquer = /tanto faz|qualquer (dia|horario|um|uma|hora)|pode ser qualquer|qualquer$|sou flexivel|tenho flexibilidade|livre (a semana|todos os dias)/.test(t);
+  return { dias: [...new Set(dias)], turnos: [...new Set(turnos)], qualquer };
 }
 
 /** Preferência do inbound ({turnos:['tarde'], dias:['ter']}) no formato do Hub. */

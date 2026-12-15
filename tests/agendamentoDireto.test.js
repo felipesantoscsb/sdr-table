@@ -166,14 +166,16 @@ function cenario({ hub = {}, classificar = async () => ({ acao: 'outro', opcao: 
 test.afterEach(() => ag.resetAgendamentoTestDependencies());
 
 const P = '5511988887777';
+const PREF = { dias: ['qua', 'qui', 'sex'], turnos: ['tarde'] };
 
 test('oferta → "2" → reserva no Hub → confirmação com Meet; a Karina é informada', async () => {
   const c = cenario();
-  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana Souza', preferencias: { turnos: ['tarde'] }, dadosLead: { source: 'inbound_bio' } });
+  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana Souza', preferencias: PREF, dadosLead: { source: 'inbound_bio' } });
   assert.equal(c.enviadas.length, 1);
   assert.match(c.enviadas[0].texto, /1️⃣ quarta, 16\/12, às 14h/);
   assert.equal(c.estados.get(P).etapa, 'oferta');
-  assert.deepEqual(c.hubChamadas[0], ['horarios', { preferencias: { turnos: ['tarde'] }, excluir: [] }]);
+  assert.deepEqual(c.hubChamadas[0], ['horarios', { preferencias: PREF, excluir: [] }]);
+  assert.match(c.enviadas[0].texto, /^Que bom, Ana! .*\n\nNo período que você comentou, a Elena tem estes horários:/);
 
   const r = await ag.conduzirAgendamento({ phone: P, mensagem: '2' });
   assert.equal(r.agendou, true);
@@ -189,9 +191,54 @@ test('oferta → "2" → reserva no Hub → confirmação com Meet; a Karina é 
   assert.match(c.avisos[0].texto, /Agendei/);
 });
 
+test('sem dia e turno: pergunta primeiro, sem olhar a agenda; a resposta vira a busca', async () => {
+  const c = cenario({ hub: { horarios: async ({ preferencias }) => ({ ok: true, opcoes: [A, C], casouOpcoes: preferencias.turnos.includes('tarde') }) } });
+  const r = await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana', preferencias: {} });
+  assert.equal(r.perguntouPreferencia, true);
+  assert.equal(c.hubChamadas.length, 0, 'não leu a agenda antes de saber o dia e o turno');
+  assert.match(c.enviadas[0].texto, /Qual dia da semana e qual turno \(manhã, tarde ou noite\)/);
+  assert.equal(c.estados.get(P).etapa, 'preferencia');
+
+  await ag.conduzirAgendamento({ phone: P, mensagem: 'quarta ou sexta, de tarde' });
+  assert.deepEqual(c.hubChamadas[0][1].preferencias, { dias: ['qua', 'sex'], turnos: ['tarde'] });
+  assert.match(c.enviadas[1].texto, /^No período que você comentou, a Elena tem estes horários:\n1️⃣ quarta, 16\/12, às 14h/);
+  assert.doesNotMatch(c.enviadas[1].texto, /Que bom/, 'não repete a apresentação');
+  assert.equal(c.estados.get(P).etapa, 'oferta');
+  assert.equal((await ag.conduzirAgendamento({ phone: P, mensagem: '2' })).agendou, true);
+});
+
+test('preferência que não cabe na agenda: avisa e oferece os 3 próximos', async () => {
+  const c = cenario({ hub: { horarios: async () => ({ ok: true, opcoes: [A, B, C], casouOpcoes: false }) } });
+  await ag.iniciarAgendamento({ phone: P, canal: 'sdr', nome: 'Ana', preferencias: { turnos: ['noite'] } });
+  assert.match(c.enviadas[0].texto, /Qual dia da semana fica melhor/, 'tinha o turno, pergunta só o dia');
+  await ag.conduzirAgendamento({ phone: P, mensagem: 'sábado' });
+  assert.match(c.enviadas[1].texto, /No período que você comentou a agenda da Elena já está cheia, mas tenho estes horários:/);
+  assert.equal(c.estados.get(P).opcoes.length, 3);
+});
+
+test('resposta sem dia nem turno: pede de novo uma vez, depois oferece os próximos; "tanto faz" vai direto', async () => {
+  const c = cenario();
+  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana' , preferencias: {} });
+  await ag.conduzirAgendamento({ phone: P, mensagem: 'hmm' });
+  assert.equal(c.enviadas[1].texto, T.TEXTO_PEDE_PREFERENCIA_DE_NOVO);
+  await ag.conduzirAgendamento({ phone: P, mensagem: 'sei lá' });
+  assert.match(c.enviadas[2].texto, /^Estes são os próximos horários da Elena:/);
+
+  const c2 = cenario();
+  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana', preferencias: {} });
+  await ag.conduzirAgendamento({ phone: P, mensagem: 'tanto faz' });
+  assert.match(c2.enviadas[1].texto, /^Estes são os próximos horários da Elena:/);
+
+  const c3 = cenario();
+  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana', preferencias: {} });
+  const r = await ag.conduzirAgendamento({ phone: P, mensagem: 'antes, quanto custa?' });
+  assert.equal(r.humano, true);
+  assert.equal(c3.hubChamadas.length, 0);
+});
+
 test('sem nenhum horário livre: texto de agenda cheia e caso para a Karina', async () => {
   const c = cenario({ hub: { horarios: async () => ({ ok: true, opcoes: [] }) } });
-  const r = await ag.iniciarAgendamento({ phone: P, canal: 'sdr', nome: 'Ana' });
+  const r = await ag.iniciarAgendamento({ phone: P, canal: 'sdr', nome: 'Ana', preferencias: PREF });
   assert.equal(r.humano, true);
   assert.equal(c.enviadas[0].texto, T.TEXTO_SEM_HORARIO);
   assert.deepEqual(c.avisos[0].destinos, ['5511977130088']);
@@ -202,7 +249,7 @@ test('sem nenhum horário livre: texto de agenda cheia e caso para a Karina', as
 
 test('no recesso o caso vai para a Elena e o Felipe, com orientação de chamar pelo WhatsApp dela', async () => {
   const c = cenario({ agora: NATAL, env: { AGENDAMENTO_ELENA_PHONE: '5511900000001' }, hub: { horarios: async () => ({ ok: true, opcoes: [] }) } });
-  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana' });
+  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana', preferencias: PREF });
   assert.deepEqual(c.avisos[0].destinos, ['5511900000001', '5511918253788']);
   assert.match(c.avisos[0].texto, /Chame ela pelo seu WhatsApp/);
   assert.ok(!c.avisos[0].destinos.includes('5511977130088'), 'a Karina não recebe no recesso');
@@ -210,7 +257,7 @@ test('no recesso o caso vai para a Elena e o Felipe, com orientação de chamar 
 
 test('Hub fora do ar ao buscar horários: técnico, com o Felipe junto da Karina', async () => {
   const c = cenario({ hub: { horarios: async () => { throw new Error('ECONNRESET'); } } });
-  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana' });
+  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana', preferencias: PREF });
   assert.deepEqual(c.avisos[0].destinos, ['5511977130088', '5511918253788']);
   assert.match(c.avisos[0].texto, /ECONNRESET/);
 });
@@ -222,7 +269,7 @@ test('horário tomado entre a oferta e a escolha: pede desculpa e oferece outros
       horarios: async ({ excluir }) => ({ ok: true, opcoes: excluir.length ? [C, D] : [A, B, C] }),
     },
   });
-  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana' });
+  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana', preferencias: PREF });
   const r = await ag.conduzirAgendamento({ phone: P, mensagem: '1' });
   assert.equal(r.reofertou, true);
   assert.match(c.enviadas[1].texto, /acabou de ser preenchido/);
@@ -237,7 +284,7 @@ test('"nenhum serve": nova rodada sem repetir; na 3ª recusa, passa para uma pes
     hub: { horarios: async () => ({ ok: true, opcoes: lotes[rodada++] || [] }) },
     classificar: async () => ({ acao: 'outros_horarios', opcao: null }),
   });
-  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana' });
+  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana', preferencias: PREF });
   await ag.conduzirAgendamento({ phone: P, mensagem: 'nenhum desses dá' });
   assert.deepEqual(c.hubChamadas.filter(([k]) => k === 'horarios')[1][1].excluir, [A, B, C]);
   assert.match(c.enviadas[1].texto, /tenho também/);
@@ -249,7 +296,7 @@ test('"nenhum serve": nova rodada sem repetir; na 3ª recusa, passa para uma pes
 
 test('resposta confusa: pede o número uma vez; pergunta vai direto para uma pessoa', async () => {
   const c = cenario({ classificar: async ({ mensagem }) => ({ acao: /quanto/.test(mensagem) ? 'pergunta' : 'outro', opcao: null }) });
-  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana' });
+  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana', preferencias: PREF });
   const r1 = await ag.conduzirAgendamento({ phone: P, mensagem: 'hmm deixa eu ver' });
   assert.equal(r1.pediuNumero, true);
   assert.match(c.enviadas[1].texto, /Pode responder só com o número/);
@@ -262,7 +309,7 @@ test('resposta confusa: pede o número uma vez; pergunta vai direto para uma pes
 
 test('Hub recusa a reserva por motivo inesperado: a lead não fica achando que marcou', async () => {
   const c = cenario({ hub: { reservar: async () => ({ ok: false, motivo: 'nutri_nao_encontrada' }) } });
-  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana' });
+  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana', preferencias: PREF });
   await ag.conduzirAgendamento({ phone: P, mensagem: '3' });
   assert.equal(c.enviadas.at(-1).texto, T.TEXTO_FALHA);
   assert.ok(c.avisos.at(-1).destinos.includes('5511918253788'));
@@ -271,7 +318,7 @@ test('Hub recusa a reserva por motivo inesperado: a lead não fica achando que m
 
 test('lead que já tem pré-consulta futura: avisa o horário existente, sem duplicar', async () => {
   const c = cenario({ hub: { reservar: async () => ({ ok: false, motivo: 'ja_agendada', card_id: 9, appointment_date: D }) } });
-  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana' });
+  await ag.iniciarAgendamento({ phone: P, canal: 'inbound', nome: 'Ana', preferencias: PREF });
   await ag.conduzirAgendamento({ phone: P, mensagem: '1' });
   assert.match(c.enviadas.at(-1).texto, /já tem uma pré-consulta marcada para segunda-feira, 21\/12, às 10h/);
   assert.equal(c.estados.get(P).cardId, 9);
@@ -294,6 +341,7 @@ test('véspera: varredura manda uma vez, com jornada; espera a jornada até as 1
   assert.equal(c.enviadas[0].canal, 'sdr');
   assert.match(c.enviadas[0].texto, /amanhã, quarta-feira \(16\/12\), às 14h/);
   assert.match(c.enviadas[0].texto, /jornada\/bia/);
+  assert.match(c.enviadas[0].texto, /Quem vai entrar em contato com você é a Elena, nutricionista da Table Clinic/);
   assert.equal(c.estados.get('5511911110001').etapa, 'confirmacao');
   assert.deepEqual((await ag.varrerConfirmacoes()).enviadas, [], 'a trava do Hub impede a segunda');
 });
@@ -381,7 +429,7 @@ test('ponta a ponta no inbound: lead em conversa recebe a oferta, responde "1" e
   };
   await store.setInboundMode(phone, { nome: 'Lia', whatsapp: phone, origem: 'bio' });
   await store.setHandedOff(phone).catch(() => {});
-  await ag.iniciarAgendamento({ phone, canal: 'inbound', nome: 'Lia', preferencias: {}, dadosLead: { source: 'inbound_bio' } });
+  await ag.iniciarAgendamento({ phone, canal: 'inbound', nome: 'Lia', preferencias: PREF, dadosLead: { source: 'inbound_bio' } });
   assert.equal(enviadasPara('inbound', phone).length, 1);
   assert.ok(await ag.temAgendamento(phone));
 

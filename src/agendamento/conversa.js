@@ -21,7 +21,7 @@ import { hubAgenda } from './hub.js';
 import { classificarResposta } from './classificador.js';
 import {
   agendamentoDiretoLigado, confirmacaoLigada, emRecesso, destinosHumanos,
-  opcaoEscolhida, confirmacaoInequivoca, MAX_RODADAS, MAX_INDEFINIDAS, BRT_OFFSET_MS,
+  opcaoEscolhida, confirmacaoInequivoca, preferenciasDoTexto, MAX_RODADAS, MAX_INDEFINIDAS, BRT_OFFSET_MS,
 } from './regras.js';
 import * as T from './textos.js';
 
@@ -133,11 +133,26 @@ async function buscarOpcoes(estado, { excluir = [] } = {}) {
  * @returns {Promise<{ok:boolean, ofertou?:boolean, humano?:boolean}>}
  */
 export async function iniciarAgendamento({ phone, canal = 'inbound', nome = null, preferencias = {}, dadosLead = {} }) {
+  const prefs = { dias: [...(preferencias?.dias || [])], turnos: [...(preferencias?.turnos || [])] };
   const estado = {
-    etapa: 'oferta', canal, nome, preferencias, dadosLead,
+    etapa: 'oferta', canal, nome, preferencias: prefs, dadosLead,
     opcoes: [], oferecidos: [], rodadas: 0, indefinidas: 0,
     iniciadoEm: dep.agora().toISOString(),
   };
+  // Regra do Felipe (15/12): primeiro o dia da semana e o turno, depois a agenda.
+  if (!prefs.dias.length || !prefs.turnos.length) {
+    estado.etapa = 'preferencia';
+    await dep.salvarEstado(phone, estado);
+    await falar(estado, phone, T.textoPedePreferencia({ nome, preferencias: prefs }));
+    await dep.salvarEstado(phone, estado);
+    console.log(`📅 [agendamento] ${phone}: perguntou dia e turno (${canal})`);
+    return { ok: true, perguntouPreferencia: true };
+  }
+  return ofertar(estado, phone);
+}
+
+/** Busca na agenda com a preferência que houver e manda as opções. */
+async function ofertar(estado, phone, { jaApresentou = false } = {}) {
   let busca;
   try {
     busca = await buscarOpcoes(estado);
@@ -151,18 +166,46 @@ export async function iniciarAgendamento({ phone, canal = 'inbound', nome = null
   if (!busca.opcoes.length) {
     return passarParaHumano(estado, phone, {
       rotulo: '📭 Lead pronta para agendar, mas a agenda da Elena não tem horário livre',
-      detalhe: 'Abra horários "Disponível" na agenda do Hub e marque com ela.',
+      detalhe: 'A agenda dela está toda ocupada ou bloqueada nos próximos dias. Libere um horário e marque com ela.',
       textoLead: T.TEXTO_SEM_HORARIO,
     });
   }
+  const p = estado.preferencias || {};
+  estado.etapa = 'oferta';
   estado.opcoes = busca.opcoes;
   estado.oferecidos = [...busca.opcoes];
   estado.rodadas = 1;
+  estado.indefinidas = 0;
   await dep.salvarEstado(phone, estado);
-  await falar(estado, phone, T.textoOferta({ nome, opcoes: busca.opcoes, casouPreferencia: busca.casou }));
+  await falar(estado, phone, T.textoOferta({
+    nome: estado.nome, opcoes: busca.opcoes, casouPreferencia: busca.casou,
+    temPreferencia: !!((p.dias || []).length || (p.turnos || []).length), jaApresentou,
+  }));
   await dep.salvarEstado(phone, estado);
-  console.log(`📅 [agendamento] ${phone}: ${busca.opcoes.length} horário(s) oferecido(s) (${canal})`);
+  console.log(`📅 [agendamento] ${phone}: ${busca.opcoes.length} horário(s) oferecido(s) (${estado.canal})`);
   return { ok: true, ofertou: true };
+}
+
+/** Resposta à pergunta de dia e turno. */
+async function naPreferencia(estado, phone, mensagem) {
+  const lido = preferenciasDoTexto(mensagem, dep.agora());
+  const p = estado.preferencias || { dias: [], turnos: [] };
+  p.dias = [...new Set([...(p.dias || []), ...lido.dias])];
+  p.turnos = [...new Set([...(p.turnos || []), ...lido.turnos])];
+  estado.preferencias = p;
+  if (lido.dias.length || lido.turnos.length || lido.qualquer || estado.indefinidas >= 1) {
+    return ofertar(estado, phone, { jaApresentou: true });
+  }
+  if (/\?/.test(mensagem)) {
+    return passarParaHumano(estado, phone, {
+      rotulo: '❓ A lead fez uma pergunta antes de escolher o dia', textoDaLead: mensagem,
+      textoLead: T.TEXTO_PASSA_EQUIPE,
+    });
+  }
+  estado.indefinidas = (estado.indefinidas || 0) + 1;
+  await falar(estado, phone, T.TEXTO_PEDE_PREFERENCIA_DE_NOVO);
+  await dep.salvarEstado(phone, estado);
+  return { ok: true, pediuPreferencia: true };
 }
 
 // ─── Condução ───────────────────────────────────────────────────────────────
@@ -175,7 +218,8 @@ export async function conduzirAgendamento({ phone, mensagem }) {
 
   try {
     let r;
-    if (estado.etapa === 'oferta' || estado.etapa === 'remarcacao') r = await naOferta(estado, phone, mensagem);
+    if (estado.etapa === 'preferencia') r = await naPreferencia(estado, phone, mensagem);
+    else if (estado.etapa === 'oferta' || estado.etapa === 'remarcacao') r = await naOferta(estado, phone, mensagem);
     else if (estado.etapa === 'confirmacao') r = await naConfirmacao(estado, phone, mensagem);
     else r = await jaAgendado(estado, phone, mensagem);
     return { tratado: true, ...r };
@@ -214,7 +258,7 @@ async function naOferta(estado, phone, mensagem) {
     if (!opcoes.length) {
       return passarParaHumano(estado, phone, {
         rotulo: '🗓️ Nenhum horário da Elena serviu e a agenda não tem outros',
-        detalhe: 'Abra mais horários "Disponível" na agenda do Hub e marque com ela.',
+        detalhe: 'A agenda dela não tem outro horário livre nos próximos dias. Libere um horário e marque com ela.',
         textoDaLead: mensagem, textoLead: T.TEXTO_SEM_HORARIO,
       });
     }
@@ -350,7 +394,7 @@ async function naConfirmacao(estado, phone, mensagem) {
     const r = await dep.hub.resposta({ cardId: estado.cardId, phone, resposta: 'confirmou' });
     if (!r?.ok) throw new Error(`confirmação recusada: ${r?.motivo || 'sem resposta'}`);
     estado.etapa = 'agendado';
-    await falar(estado, phone, T.textoConfirmou({ inicio: estado.inicio }));
+    await falar(estado, phone, T.textoConfirmou({ inicio: estado.inicio, nutri: estado.nutri || 'Elena' }));
     await dep.salvarEstado(phone, estado);
     console.log(`👍 [agendamento] ${phone} confirmou (card ${estado.cardId})`);
     return { ok: true, confirmou: true };
@@ -410,14 +454,14 @@ export async function varrerConfirmacoes() {
 
     const inicio = new Date(c.appointment_date).toISOString();
     const estado = {
-      etapa: 'confirmacao', canal: c.canal === 'inbound' ? 'inbound' : 'sdr', nome: c.nome,
+      etapa: 'confirmacao', canal: c.canal === 'inbound' ? 'inbound' : 'sdr', nome: c.nome, nutri: c.nutri || 'Elena',
       cardId: c.card_id, inicio, meetLink: c.meet_link || null, opcoes: [], oferecidos: [], rodadas: 0, indefinidas: 0,
       preferencias: {}, dadosLead: {}, confirmacaoEm: agora.toISOString(),
     };
     try {
       await dep.salvarEstado(phone, estado);
       await falar(estado, phone, T.textoConfirmacaoVespera({
-        nome: c.nome, inicio, jornadaUrl: c.jornada_url, meetLink: c.meet_link, agora,
+        nome: c.nome, inicio, jornadaUrl: c.jornada_url, meetLink: c.meet_link, nutri: c.nutri || 'Elena', agora,
       }), { skipDelay: true });
       await dep.salvarEstado(phone, estado);
       enviadas.push(c.card_id);

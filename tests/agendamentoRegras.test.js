@@ -50,9 +50,14 @@ test('rótulos em português no fuso de Brasília', () => {
 });
 
 test('preferência do texto livre do SDR', () => {
-  assert.deepEqual(R.preferenciasDoTexto('terça ou quinta à tarde'), { dias: ['ter', 'qui'], turnos: ['tarde'] });
-  assert.deepEqual(R.preferenciasDoTexto('só depois das 18h'), { dias: [], turnos: ['noite'] });
-  assert.deepEqual(R.preferenciasDoTexto('qualquer horário'), { dias: [], turnos: [] });
+  assert.deepEqual(R.preferenciasDoTexto('terça ou quinta à tarde'), { dias: ['ter', 'qui'], turnos: ['tarde'], qualquer: false });
+  assert.deepEqual(R.preferenciasDoTexto('só depois das 18h'), { dias: [], turnos: ['noite'], qualquer: false });
+  assert.deepEqual(R.preferenciasDoTexto('qualquer horário'), { dias: [], turnos: [], qualquer: true });
+  // 15/12/2026 é terça (BRT); "amanhã" não pode virar "manhã".
+  const terca = new Date('2026-12-15T23:30:00-03:00');
+  assert.deepEqual(R.preferenciasDoTexto('amanhã à tarde', terca), { dias: ['qua'], turnos: ['tarde'], qualquer: false });
+  assert.deepEqual(R.preferenciasDoTexto('depois de amanhã de manhã', terca).dias, ['qui']);
+  assert.deepEqual(R.preferenciasDoTexto('tanto faz', terca), { dias: [], turnos: [], qualquer: true });
   assert.deepEqual(R.preferenciasDoInbound({ turnos: ['manha'], dias: ['seg', 'xx'] }), { dias: ['seg'], turnos: ['manha'] });
 });
 

@@ -16,16 +16,43 @@ function listaOpcoes(opcoes) {
   return opcoes.map((iso, i) => `${NUM[i]} ${rotuloOpcao(iso)}`).join('\n');
 }
 
-/** Oferta de horários (primeira vez). */
-export function textoOferta({ nome, opcoes, casouPreferencia = true }) {
+function abertura(nome) {
   const n = primeiroNome(nome);
+  return `Que bom${n ? `, ${n}` : ''}! Já consigo deixar sua pré-consulta marcada por aqui mesmo. `
+    + 'Ela é por vídeo, com a Elena, nutricionista da nossa equipe.';
+}
+
+/**
+ * Antes de olhar a agenda: pergunta o dia da semana e o turno (regra do
+ * Felipe, 15/12). Se a lead já disse um dos dois, pergunta só o que falta.
+ */
+export function textoPedePreferencia({ nome, preferencias = {} }) {
+  const temDia = (preferencias.dias || []).length > 0;
+  const temTurno = (preferencias.turnos || []).length > 0;
+  const pergunta = temTurno && !temDia
+    ? 'Qual dia da semana fica melhor pra você?'
+    : temDia && !temTurno
+      ? 'E qual turno fica melhor pra você: manhã, tarde ou noite?'
+      : 'Qual dia da semana e qual turno (manhã, tarde ou noite) ficam melhores pra você?';
+  return [abertura(nome), '', pergunta].join('\n');
+}
+
+/** Segunda tentativa, quando a resposta não trouxe dia nem turno. */
+export const TEXTO_PEDE_PREFERENCIA_DE_NOVO = 'Me diz só o dia da semana e o turno que costumam ser melhores pra você (por exemplo: terça à tarde), que eu já vejo os horários da Elena 🙂';
+
+/**
+ * Oferta de horários. Quando a pergunta de dia/turno já foi feita, não repete
+ * a apresentação (jaApresentou).
+ */
+export function textoOferta({ nome, opcoes, casouPreferencia = true, temPreferencia = true, jaApresentou = false }) {
+  const intro = !temPreferencia
+    ? 'Estes são os próximos horários da Elena:'
+    : casouPreferencia
+      ? 'No período que você comentou, a Elena tem estes horários:'
+      : 'No período que você comentou a agenda da Elena já está cheia, mas tenho estes horários:';
   return [
-    `Que bom${n ? `, ${n}` : ''}! Já consigo deixar sua pré-consulta marcada por aqui mesmo. `
-      + 'Ela é por vídeo, com a Elena, nutricionista da nossa equipe.',
-    '',
-    casouPreferencia
-      ? 'Estes são os próximos horários dela:'
-      : 'No período que você comentou a agenda dela já está cheia, mas tenho estes horários:',
+    ...(jaApresentou ? [] : [abertura(nome), '']),
+    intro,
     listaOpcoes(opcoes),
     '',
     'É só me responder com o número do horário que fica melhor pra você. Se nenhum servir, me avisa que eu procuro outros.',
@@ -75,19 +102,25 @@ export function textoRemarcado({ nome, inicio, meetLink }) {
   ].join('\n').trim();
 }
 
-/** Confirmação da véspera. */
-export function textoConfirmacaoVespera({ nome, inicio, jornadaUrl, meetLink, agora = new Date() }) {
+/**
+ * Confirmação da véspera. Vale para quem o agente, a Karina ou o social
+ * selling agendou; por isso diz sempre quem vai entrar em contato (regra do
+ * Felipe, 15/12).
+ */
+export function textoConfirmacaoVespera({ nome, inicio, jornadaUrl, meetLink, nutri = 'Elena', agora = new Date() }) {
   const n = primeiroNome(nome);
+  const quem = primeiroNome(nutri) || 'Elena';
   return [
-    `Oi${n ? `, ${n}` : ''}! Tudo bem? Passando pra confirmar sua pré-consulta com a Elena, nutricionista da Table Clinic, *${rotuloRelativo(inicio, agora)}*.`,
+    `Oi${n ? `, ${n}` : ''}! Tudo bem? Passando pra confirmar sua pré-consulta de *${rotuloRelativo(inicio, agora)}*.`,
+    `\nQuem vai entrar em contato com você é a ${quem}, nutricionista da Table Clinic, que conduz a sua pré-consulta.`,
     jornadaUrl ? `\nPreparamos uma página com a sua jornada pra você ver antes da conversa:\n${jornadaUrl}` : '',
     meetLink ? `\nO link da chamada é este: ${meetLink}` : '',
     '\nVocê confirma? Se precisar remarcar, é só me falar por aqui.',
   ].join('\n').trim();
 }
 
-export function textoConfirmou({ inicio }) {
-  return `Perfeito, está confirmado! A Elena te espera às ${horaTexto(inicio)}. Até lá 🌿`;
+export function textoConfirmou({ inicio, nutri = 'Elena' }) {
+  return `Perfeito, está confirmado! A ${primeiroNome(nutri) || 'Elena'} te espera às ${horaTexto(inicio)}. Até lá 🌿`;
 }
 
 export function textoCancelou({ nome }) {
