@@ -15,6 +15,7 @@ import { handleBackfill } from './inbound/backfill.js';
 import { handleDiagnostico } from './inbound/diagnostico.js';
 import { handlePaginaBio, startPaginaResgateJob } from './inbound/paginaResgate.js';
 import { startFollowupEvelynJob } from './inbound/followupEvelyn.js';
+import { iniciarJobConfirmacoes } from './agendamento/conversa.js';
 import { handleRupturaOficial, startRupturaOficialJob } from './inbound/rupturaOficial.js';
 import { numerosDaEquipe } from './inbound/comandos.js';
 import { transcricaoDisponivel } from './inbound/transcricao.js';
@@ -286,6 +287,10 @@ Endpoints:
       esvaziarFila().catch(err => console.error('❌ Erro na fila:', err.message));
     }
   }, { rotulo: 'jobs e recuperação da subida' });
+
+  // Confirmação da véspera do agendamento direto. A própria varredura confere
+  // flag, janela segura (9h–20h) e hora mínima; desligada, não faz nada.
+  iniciarJobConfirmacoes();
 
   setInterval(async () => {
     const brasilia = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));

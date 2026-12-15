@@ -39,6 +39,7 @@ import { audioDoPayload, transcrever, transcricaoDisponivel, PEDIDO_DE_TEXTO } f
 import { jaProcessada, registrarEntrada, travarAbertura, destravarAbertura } from '../inbound/guardas.js';
 import { notifyInbound } from '../zapi/sender.js';
 import { ehComprovanteConsultaEvelyn } from '../inbound/consultaEvelyn.js';
+import { temAgendamento, conduzirAgendamento } from '../agendamento/conversa.js';
 
 import { dentroDoHorario, podeResponderAgora } from '../horario.js';
 const HUB_OPS_URL = process.env.ZAPI_INBOUND_FALLBACK_URL
@@ -219,6 +220,22 @@ export async function handleZapiInbound(req, res) {
       }
     }
 
+    // ── 0b. Agendamento direto em curso (escolha de horário, confirmação da
+    // véspera, remarcação). Vem antes da conversa de inbound e do handoff: a
+    // lead de pré-consulta marcada pela Karina pode estar em handoff antigo e
+    // ainda assim precisa ter a resposta da confirmação lida aqui.
+    if (await temAgendamento(phone)) {
+      if (!texto) {
+        registrarDecisao('repasse_midia_agendamento');
+        console.log(`[zapi-inbound] mídia sem texto de ${phone} no agendamento — repassando para o Hub`);
+        await repassarParaOHub(body);
+        return;
+      }
+      registrarDecisao('agendamento_direto');
+      aggregate(phone, texto, processarAgendamento, `agenda:${phone}`);
+      return;
+    }
+
     // ── 1. Conversa de inbound viva ──────────────────────────────────────────
     if (jaTemConversa) {
       if (await isHandedOff(phone)) {
@@ -335,6 +352,16 @@ export async function handleZapiInbound(req, res) {
 
   } catch (err) {
     console.error('❌ [zapi-inbound] erro no handler:', err.message);
+  }
+}
+
+async function processarAgendamento(phone, combinada) {
+  try {
+    const r = await conduzirAgendamento({ phone, mensagem: combinada });
+    // O estado sumiu entre a chegada e a agregação (expirou): segue o fluxo normal.
+    if (!r.tratado) await processarInbound(phone, combinada);
+  } catch (err) {
+    console.error(`❌ [zapi-inbound] erro no agendamento de ${phone}:`, err.message);
   }
 }
 
