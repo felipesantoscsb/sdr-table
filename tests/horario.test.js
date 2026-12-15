@@ -52,3 +52,36 @@ test('só a resposta foi liberada: primeiro contato, disparos e cadência seguem
   assert.match(ai, /content: contextPrompt \+ contextoHorario\(\) \+ retryInstruction/);
   assert.match(ai, /'Devolva o estado CUMULATIVO[^\n]*\n\s*contextoHorario\(\),/);
 });
+
+test('janela segura (deploy e envio em lote): 9h às 20h, todo dia', async () => {
+  const { dentroDaJanelaSegura, quandoNaJanelaSegura } = await import('../src/horario.js');
+  assert.equal(dentroDaJanelaSegura(sp('2026-12-15T06:00:00')), false);
+  assert.equal(dentroDaJanelaSegura(sp('2026-12-15T08:59:00')), false);
+  assert.equal(dentroDaJanelaSegura(sp('2026-12-15T09:00:00')), true);
+  assert.equal(dentroDaJanelaSegura(sp('2026-12-15T19:59:00')), true);
+  assert.equal(dentroDaJanelaSegura(sp('2026-12-15T20:00:00')), false);
+  assert.equal(dentroDaJanelaSegura(sp('2026-12-20T10:00:00')), true); // domingo
+
+  // Fora da janela: não roda; roda uma vez quando ela abre.
+  let agora = sp('2026-12-15T06:00:00');
+  let rodou = 0;
+  assert.equal(quandoNaJanelaSegura(() => { rodou++; }, { agora: () => agora, intervaloMs: 5 }), false);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(rodou, 0);
+  agora = sp('2026-12-15T09:01:00');
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(rodou, 1);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(rodou, 1, 'roda uma vez só');
+});
+
+test('a subida não dispara nada fora da janela segura', () => {
+  const idx = ler('src/index.js');
+  const bloco = idx.slice(idx.indexOf('quandoNaJanelaSegura(() => {'));
+  for (const chamada of ['startQuizCadenceJob()', 'startPaginaResgateJob()', 'startFollowupEvelynJob()', 'recoverPendingTimers()', 'recoverPendingEvelynJourneys()']) {
+    assert.ok(bloco.includes(chamada), `${chamada} dentro da janela`);
+    const usos = idx.match(new RegExp(`(?<!function )${chamada.replace(/[()]/g, '\\$&')}`, 'g')) || [];
+    assert.equal(usos.length, 1, `${chamada} só é chamado ali`);
+  }
+  assert.match(idx, /hora === 9 && minuto === 0/);
+});

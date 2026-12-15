@@ -24,6 +24,7 @@ import { gerarDossie } from './disparos/gerador.js';
 import { handleTrack } from './webhook/trackHandler.js';
 import { handleTicto } from './webhook/tictoHandler.js';
 import { getPhonesWithQueue, getConversationMode } from './conversation/store.js';
+import { quandoNaJanelaSegura } from './horario.js';
 import {
   startQuizCadenceJob,
   handleQuizCadenceCancel,
@@ -252,26 +253,44 @@ Endpoints:
   GET  /fotos/:file      → Fotos da equipe
   `);
 
-  startQuizCadenceJob();
-  startPaginaResgateJob();
-  startFollowupEvelynJob();
-  recoverPendingTimers().catch(err => console.error('❌ Erro na recovery de timers:', err.message));
-  recoverPendingEvelynJourneys().then(total=>console.log(`✅ [recovery] ${total} Jornada(s) Evelyn pendente(s)`)).catch(err=>console.error('❌ Erro na recovery Evelyn:',err.message));
+  // Tudo o que pode mandar mensagem SOZINHO ao subir (jobs, recuperação de
+  // dossiê e de Jornada atrasados, fila) espera a janela segura, das 9h às
+  // 20h (regra do Felipe, 15/12/2026): deploy de madrugada não dispara nada.
+  // Depois de aberta, cada job segue a própria regra de horário de sempre.
+  // Respostas a quem escreve continuam saindo na hora (webhook).
+  let filaLiberada = false;
+  const esvaziarFila = async () => {
+    const phones = await getPhonesWithQueue();
+    for (const phone of phones) {
+      // A fila é compartilhada entre as duas instâncias, mas a resposta NÃO
+      // pode ser: mensagem do inbound respondida pelo fluxo principal sairia
+      // pelo número da Karina, que é justamente o que a separação evita.
+      const modo = await getConversationMode(phone).catch(() => 'sdr');
+      if (modo === 'inbound') await processarFilaInbound(phone);
+      else await processQueue(phone);
+    }
+  };
+  quandoNaJanelaSegura(() => {
+    startQuizCadenceJob();
+    startPaginaResgateJob();
+    startFollowupEvelynJob();
+    recoverPendingTimers().catch(err => console.error('❌ Erro na recovery de timers:', err.message));
+    recoverPendingEvelynJourneys().then(total=>console.log(`✅ [recovery] ${total} Jornada(s) Evelyn pendente(s)`)).catch(err=>console.error('❌ Erro na recovery Evelyn:',err.message));
+    // Subiu fora da janela e a fila das 8h não rodou: esvazia agora.
+    if (!filaLiberada) {
+      filaLiberada = true;
+      esvaziarFila().catch(err => console.error('❌ Erro na fila:', err.message));
+    }
+  }, { rotulo: 'jobs e recuperação da subida' });
 
   setInterval(async () => {
     const brasilia = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
     const hora = brasilia.getHours();
     const minuto = brasilia.getMinutes();
-    if (hora === 8 && minuto === 0) {
-      const phones = await getPhonesWithQueue();
-      for (const phone of phones) {
-        // A fila é compartilhada entre as duas instâncias, mas a resposta NÃO
-        // pode ser: mensagem do inbound respondida pelo fluxo principal sairia
-        // pelo número da Karina, que é justamente o que a separação evita.
-        const modo = await getConversationMode(phone).catch(() => 'sdr');
-        if (modo === 'inbound') await processarFilaInbound(phone);
-        else await processQueue(phone);
-      }
+    // Fila diária às 9h (era 8h): dentro da janela segura.
+    if (hora === 9 && minuto === 0) {
+      filaLiberada = true;
+      await esvaziarFila();
     }
   }, 60 * 1000);
 });

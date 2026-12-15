@@ -49,3 +49,33 @@ export function contextoHorario(agora = new Date()) {
       + `entra em contato ${volta}. Nunca diga que alguém vai chamar agora ou "em instantes".`,
   ].join('\n');
 }
+
+// ─── Janela segura: 9h às 20h, todo dia (Brasília) ─────────────────────────
+//
+// Regra do Felipe, 15/12/2026: nada que o sistema manda SOZINHO por causa de um
+// deploy (recuperação de timers, jobs que acordam ao subir, fila) e nenhum
+// envio em lote de script (retomada) sai fora das 9h às 20h. Mais estreita
+// que a janela da equipe de propósito: é a janela de quem não pediu nada agora.
+
+export const JANELA_SEGURA = Object.freeze({ inicio: 9, fim: 20 });
+
+export function dentroDaJanelaSegura(agora = new Date()) {
+  const hora = brasilia(agora).getHours();
+  return hora >= JANELA_SEGURA.inicio && hora < JANELA_SEGURA.fim;
+}
+
+/**
+ * Roda `fn` agora se estiver na janela segura; senão confere a cada minuto e
+ * roda uma vez, quando ela abrir. Devolve true se rodou na hora.
+ */
+export function quandoNaJanelaSegura(fn, { rotulo = 'tarefa', agora = () => new Date(), intervaloMs = 60 * 1000 } = {}) {
+  if (dentroDaJanelaSegura(agora())) { fn(); return true; }
+  console.log(`⏸️ [janela] ${rotulo}: fora das ${JANELA_SEGURA.inicio}h às ${JANELA_SEGURA.fim}h, espera a janela abrir`);
+  const t = setInterval(() => {
+    if (!dentroDaJanelaSegura(agora())) return;
+    clearInterval(t);
+    console.log(`▶️ [janela] ${rotulo}: janela aberta, rodando`);
+    fn();
+  }, intervaloMs);
+  return false;
+}
