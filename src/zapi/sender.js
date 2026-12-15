@@ -398,6 +398,7 @@ const INBOUND_ROTULO_MOTIVO = {
   pagamento_ruptura:   '💳 Problema de pagamento, cobrança ou estorno (Ruptura)',
   acesso_produto_anterior: '🚨 Reclama de acesso a um produto que já comprou',
   assunto_clinico:     '🩺 Assunto clínico ou de saúde (veio pela Ruptura)',
+  quer_agendar:        '📅 Quer agendar ou reagendar uma sessão',
   quer_acompanhamento: '🤝 Veio pela Ruptura e quer o acompanhamento individual',
 };
 

@@ -65,8 +65,9 @@ const ETAPAS = ['acolhimento', 'oferta', 'link_enviado', 'comprou', 'encerrada']
 export const MOTIVO_ACESSO_ANTERIOR = 'acesso_produto_anterior';
 export const MOTIVO_PAGAMENTO = 'pagamento_ruptura';
 export const MOTIVO_CLINICO = 'assunto_clinico';
+export const MOTIVO_AGENDAMENTO = 'quer_agendar';
 const MOTIVOS = [
-  MOTIVO_COMPROU_RUPTURA, MOTIVO_PAGAMENTO, MOTIVO_ACESSO_ANTERIOR, MOTIVO_CLINICO,
+  MOTIVO_COMPROU_RUPTURA, MOTIVO_PAGAMENTO, MOTIVO_ACESSO_ANTERIOR, MOTIVO_CLINICO, MOTIVO_AGENDAMENTO,
   'quer_acompanhamento', 'fora_do_roteiro', 'pediu_humano', 'ja_paciente',
 ];
 
@@ -87,12 +88,25 @@ export function respostaSegura(perfil = 'geral', linkEnviado = false) {
 export const RESPOSTA_SEGURA = respostaSegura('geral', false);
 
 // Caso crítico: a resposta que sai quando o CÓDIGO pega o caso e o modelo não
-// passou a conversa. Fatos fixos, sem link e sem venda.
+// passou a conversa. Fatos fixos, sem link e sem venda. No número do inbound a
+// Karina chama de outro número; no número oficial ela responde por ali mesmo.
+const KARINA_CHAMA = { inbound: 'Ela vai te chamar de outro número, tá?', oficial: 'Ela vai falar com você por aqui mesmo, tá?' };
+export function respostaCritica(motivo, canal = 'inbound') {
+  const chama = KARINA_CHAMA[canal] || KARINA_CHAMA.inbound;
+  return {
+    [MOTIVO_ACESSO_ANTERIOR]: `Entendi, e isso precisa ser resolvido direitinho. Vou passar agora pra Karina, da equipe da Evelyn, que cuida do que você já comprou. ${chama}`,
+    [MOTIVO_PAGAMENTO]: `Entendi. Pagamento e cobrança é a Karina, da equipe da Evelyn, que resolve com você. ${chama}`,
+    [MOTIVO_AGENDAMENTO]: `Claro! Quem cuida da agenda é a Karina, da equipe da Evelyn. ${chama}`,
+    pediu_humano: `Claro! A Karina, da equipe da Evelyn, vai falar com você. ${chama}`,
+    [MOTIVO_COMPROU_RUPTURA]: `Que bom ter você na turma! O acesso ao grupo e o livro chegam na tela e no e-mail da compra. A Karina, da equipe, vai confirmar que deu tudo certo. ${chama}`,
+  }[motivo] || null;
+}
 export const RESPOSTAS_CRITICAS = Object.freeze({
-  [MOTIVO_ACESSO_ANTERIOR]: 'Entendi, e isso precisa ser resolvido direitinho. Vou passar agora pra Karina, da equipe da Evelyn, que cuida do que você já comprou. Ela vai te chamar de outro número, tá?',
-  [MOTIVO_PAGAMENTO]: 'Entendi. Pagamento e cobrança é a Karina, da equipe da Evelyn, que resolve com você. Ela vai te chamar de outro número, tá?',
-  pediu_humano: 'Claro! A Karina, da equipe da Evelyn, vai falar com você. Ela te chama de outro número, tá?',
-  [MOTIVO_COMPROU_RUPTURA]: 'Que bom ter você na turma! O acesso ao grupo e o livro chegam na tela e no e-mail da compra. A Karina, da equipe, vai te chamar de outro número pra confirmar que deu tudo certo.',
+  [MOTIVO_ACESSO_ANTERIOR]: respostaCritica(MOTIVO_ACESSO_ANTERIOR),
+  [MOTIVO_PAGAMENTO]: respostaCritica(MOTIVO_PAGAMENTO),
+  [MOTIVO_AGENDAMENTO]: respostaCritica(MOTIVO_AGENDAMENTO),
+  pediu_humano: respostaCritica('pediu_humano'),
+  [MOTIVO_COMPROU_RUPTURA]: respostaCritica(MOTIVO_COMPROU_RUPTURA),
 });
 
 // ─── Perfil pela frase ─────────────────────────────────────────────────────
@@ -118,6 +132,8 @@ const RE_NAO_RECEBEU = /\bnao\s+(?:consegui|consigo|recebi|chegou|chegaram|tive|
 const RE_AGENDAR_ANTERIOR = /\b(?:marcar|agendar|remarcar)\s+(?:a\s+|minha\s+|uma\s+|o\s+meu\s+|meu\s+)?(?:consulta|sessao|atendimento|horario)\b/;
 const RE_PROBLEMA_PAGAMENTO = /\b(?:estorno|estornar|chargeback)\b|\bquero\s+(?:o\s+|meu\s+)?(?:reembolso|dinheiro\s+de\s+volta)\b|\bpedi\s+(?:o\s+)?reembolso\b|\bcobra(?:ram|do|da|nca)\s+(?:duas\s+vezes|em\s+dobro|errad|indevid|a\s+mais)|\bcobrança\s+(?:indevida|duplicada)|\bcartao\s+(?:foi\s+)?(?:recusado|negado|nao\s+passou)|\bpix\s+nao\s+(?:gerou|foi|caiu|passou)|\bnao\s+consigo\s+pagar\b|\bdeu\s+erro\s+(?:no|na)\s+(?:pagamento|pix|cartao|compra)/;
 const RE_PEDIU_HUMANO = /\bfalar\s+com\s+(?:uma\s+|um\s+|a\s+|o\s+|alguem\s+)?(?:pessoa|atendente|humano|humana|alguem|karina|responsavel|gente\s+de\s+verdade)\b|\b(?:voce|vc)\s+e\s+(?:um\s+)?robo\b.*\b(?:quero|prefiro)\b/;
+// "Quero Reagendar" (botão de modelo antigo, 14/12/2026): agenda é da Karina.
+const RE_REAGENDAR = /\b(?:reagendar|reagendamento|remarcar)\b/;
 const RE_COMPROU_RUPTURA = /\b(?:acabei\s+de\s+|ja\s+)?(?:comprei|paguei|garanti|fiz)\s+(?:a\s+|minha\s+)?(?:ruptura|turma|vaga|inscricao|o\s+pix)\b|\bme\s+inscrevi\b|\bja\s+(?:entrei|estou)\s+na\s+turma\b/;
 
 /**
@@ -133,6 +149,7 @@ export function casoCriticoRuptura(mensagem = '') {
   const doQueJaTem = /\b(?:minha|meu|do\s+curso|do\s+protocolo|que\s+comprei|que\s+paguei|tenho\s+direito|direito\s+a)\b/.test(t);
   if ((RE_JA_COMPROU.test(t) && (RE_NAO_RECEBEU.test(t) || RE_AGENDAR_ANTERIOR.test(t)))
       || (RE_AGENDAR_ANTERIOR.test(t) && doQueJaTem)) return MOTIVO_ACESSO_ANTERIOR;
+  if (RE_REAGENDAR.test(t)) return MOTIVO_AGENDAMENTO;
   if (RE_PEDIU_HUMANO.test(t)) return 'pediu_humano';
   if (RE_COMPROU_RUPTURA.test(t) && !t.includes('protocolo raiz') && !/\bnao\s+(?:comprei|paguei|fiz)\b|\bainda\s+nao\b/.test(t)) {
     return MOTIVO_COMPROU_RUPTURA;
@@ -220,6 +237,7 @@ export function normalizarRespostaRuptura(bruto, anterior = {}) {
   const perfil = PERFIS_RUPTURA.includes(anterior.perfil) ? anterior.perfil : 'geral';
   const jaTinhaLink = anterior.linkEnviado === true;
   const primeira = anterior.primeira === true;
+  const canal = anterior.canal === 'oficial' ? 'oficial' : 'inbound';
   const mensagemDela = String(anterior.mensagemDela || '');
   let p;
   try {
@@ -266,7 +284,7 @@ export function normalizarRespostaRuptura(bruto, anterior = {}) {
     const modeloJaPassou = handoff && handoffMotivo === casoCritico;
     if (!modeloJaPassou) {
       console.warn(`[ruptura] caso crítico (${casoCritico}) pego pelo código`);
-      leadMessage = RESPOSTAS_CRITICAS[casoCritico];
+      leadMessage = respostaCritica(casoCritico, canal);
     }
     handoff = true;
     handoffMotivo = casoCritico;

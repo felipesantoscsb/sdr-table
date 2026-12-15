@@ -1267,6 +1267,7 @@ export async function generateRupturaFirst({ mensagemDela = '', perfil = 'geral'
 
 export async function generateRupturaReply({
   historico = [], mensagem, nome = '', perfil = 'geral', mensagensDoAgente = 0, linkEnviado = false, assumida = false, clienteTable = false,
+  canal = 'inbound', contextoExtra = '',
 } = {}) {
   const resposta = await client.messages.create({
     model: config.anthropic.model,
@@ -1276,6 +1277,7 @@ export async function generateRupturaReply({
       ...sanitizeConversationHistory(historico),
       { role: 'user', content: `
 ${contextoRuptura({ nome, perfil, mensagensDoAgente, linkEnviado, assumida, clienteTable })}
+${contextoExtra}
 ${contextoHorario()}
 
 Mensagem dela agora: "${mensagem}"
@@ -1283,5 +1285,5 @@ Mensagem dela agora: "${mensagem}"
 Responda no formato JSON definido.` },
     ],
   });
-  return normalizarRespostaRuptura(anthropicText(resposta), { perfil, linkEnviado, mensagemDela: mensagem });
+  return normalizarRespostaRuptura(anthropicText(resposta), { perfil, linkEnviado, mensagemDela: mensagem, canal });
 }

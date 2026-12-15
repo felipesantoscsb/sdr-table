@@ -15,6 +15,7 @@ import { handleBackfill } from './inbound/backfill.js';
 import { handleDiagnostico } from './inbound/diagnostico.js';
 import { handlePaginaBio, startPaginaResgateJob } from './inbound/paginaResgate.js';
 import { startFollowupEvelynJob } from './inbound/followupEvelyn.js';
+import { handleRupturaOficial, startRupturaOficialJob } from './inbound/rupturaOficial.js';
 import { numerosDaEquipe } from './inbound/comandos.js';
 import { transcricaoDisponivel } from './inbound/transcricao.js';
 import { LIMITES } from './inbound/guardas.js';
@@ -75,6 +76,8 @@ app.post('/webhook/ticto', handleTicto);
 // /webhook/checkout-recovery também saiu: RECOVERY_TOKEN nunca foi configurado
 // neste serviço, então toda chamada já morria em 401.
 app.post('/webhook/quiz-cadence/cancel', handleQuizCadenceCancel);
+// Ruptura no número oficial: o Hub encaminha quem respondeu ao disparo.
+app.post('/webhook/ruptura-oficial', handleRupturaOficial);
 app.post('/webhook/evelyn-page-event',async(req,res)=>{const {slug,event_type}=req.body||{};const allowed=['evelyn_journey_opened','evelyn_journey_radar_viewed','evelyn_journey_90days_viewed','evelyn_journey_evelyn_viewed','evelyn_journey_investment_viewed','evelyn_journey_checkout_clicked'];if(!/^evelyn-[0-9a-f-]{36}$/.test(String(slug))||!allowed.includes(event_type))return res.status(400).json({ok:false});const meta=await getEvelynJourneyMeta(slug);if(!meta)return res.status(404).json({ok:false});res.json({ok:true});registrarEventoEvelyn({eventId:`${slug}:${event_type}`,eventType:event_type,phone:meta.phone,leadData:meta.leadData,payload:{journey_url:`${config.evelyn.journeyBaseUrl.replace(/\/$/,'')}/evelyn/${slug}`}}).catch(()=>{});});
 app.get('/evelyn/exemplo',(req,res)=>res.redirect('/evelyn/exemplo/emocional'));
 app.get('/evelyn/exemplo/:perfil',(req,res)=>{const allowed=new Set(['emocional','restricao','rotina']);if(!allowed.has(req.params.perfil))return res.status(404).send('Exemplo não encontrado');res.sendFile(join(__dirname,`../public/evelyn-exemplos/${req.params.perfil}.html`));});
@@ -274,6 +277,7 @@ Endpoints:
     startQuizCadenceJob();
     startPaginaResgateJob();
     startFollowupEvelynJob();
+    startRupturaOficialJob();
     recoverPendingTimers().catch(err => console.error('❌ Erro na recovery de timers:', err.message));
     recoverPendingEvelynJourneys().then(total=>console.log(`✅ [recovery] ${total} Jornada(s) Evelyn pendente(s)`)).catch(err=>console.error('❌ Erro na recovery Evelyn:',err.message));
     // Subiu fora da janela e a fila das 8h não rodou: esvazia agora.

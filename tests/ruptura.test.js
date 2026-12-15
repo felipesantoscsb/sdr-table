@@ -222,3 +222,18 @@ test('retomada: os textos passam nas travas e a reclamação não vende', async 
   assert.ok(!textoRetomada({ tipo: 'reclamacao', perfil: 'pr' }).includes('http'));
   assert.ok(!/JACOMECEI|297/.test(textoRetomada({ tipo: 'followup', perfil: 'geral' })));
 });
+
+test('retomada oficial: prazo é o último momento das 9h às 20h dentro da janela de 24h', async () => {
+  const { prazoOficial, textoRetomada, problemaDoTexto } = await import('../scripts/retomada-ruptura.js');
+  const sp = (iso) => new Date(`${iso}-03:00`);
+  const agora = sp('2026-12-15T06:30:00');
+  assert.equal(prazoOficial(sp('2026-12-15T14:59:12'), agora).getTime(), sp('2026-12-15T14:59:12').getTime());
+  assert.equal(prazoOficial(sp('2026-12-15T20:18:07'), agora).getTime(), sp('2026-12-15T20:00:00').getTime());
+  assert.equal(prazoOficial(sp('2026-12-16T00:31:56'), agora).getTime(), sp('2026-12-15T20:00:00').getTime());
+  assert.equal(prazoOficial(sp('2026-12-15T05:00:00'), agora), null);
+  for (const tipo of ['oficial_pergunta_table', 'oficial_reagendar', 'oficial_saudade', 'oficial_coracoes', 'oficial_acolhimento']) {
+    for (const perfil of ['pr', 'valor', 'geral']) assert.equal(problemaDoTexto(textoRetomada({ tipo, perfil }), perfil), null, `${tipo}/${perfil}`);
+  }
+  assert.doesNotMatch(textoRetomada({ tipo: 'oficial_acolhimento' }), /http|R\$|Ruptura/);
+  assert.doesNotMatch(textoRetomada({ tipo: 'oficial_reagendar' }), /outro número|http/);
+});
