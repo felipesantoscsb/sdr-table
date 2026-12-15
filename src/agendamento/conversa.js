@@ -19,6 +19,7 @@ import { config } from '../../config/index.js';
 import { dentroDaJanelaSegura } from '../horario.js';
 import { hubAgenda } from './hub.js';
 import { classificarResposta } from './classificador.js';
+import { registrarEventoAgenda } from './eventos.js';
 import {
   agendamentoDiretoLigado, confirmacaoLigada, emRecesso, destinosHumanos,
   opcaoEscolhida, confirmacaoInequivoca, preferenciasDoTexto, MAX_RODADAS, MAX_INDEFINIDAS, BRT_OFFSET_MS,
@@ -54,6 +55,7 @@ const producao = {
   },
   salvarEstado: (phone, estado) => safeSet(PREFIXO + normalizePhone(phone), JSON.stringify(estado), 'EX', TTL_SEG),
   apagarEstado: (phone) => safeDel(PREFIXO + normalizePhone(phone)),
+  evento: (dados) => { registrarEventoAgenda(dados).catch(() => {}); },
   lerConfig: (chave) => safeGet(chave),
   salvarConfig: (chave, valor) => safeSet(chave, valor),
 };
@@ -70,6 +72,15 @@ export async function temAgendamento(phone) {
 }
 
 // ─── Utilitários ────────────────────────────────────────────────────────────
+
+function registrar(estado, phone, tipo, detalhe = {}) {
+  try {
+    dep.evento({
+      phone, tipo, canal: estado?.canal || null, cardId: estado?.cardId || null,
+      nome: estado?.nome || null, detalhe, quando: dep.agora(),
+    });
+  } catch { /* telemetria nunca derruba a conversa */ }
+}
 
 async function falar(estado, phone, texto, opcoes = {}) {
   await dep.enviar(estado.canal, phone, texto, opcoes);
@@ -105,7 +116,8 @@ async function informarKarina(texto) {
  * Sai do automático: texto para a lead (se houver), aviso para a pessoa
  * certa, estado apagado e conversa marcada como humana.
  */
-async function passarParaHumano(estado, phone, { textoLead = T.TEXTO_PASSA_EQUIPE, ...aviso }) {
+async function passarParaHumano(estado, phone, { textoLead = T.TEXTO_PASSA_EQUIPE, motivo = 'outro', ...aviso }) {
+  registrar(estado, phone, 'humano', { motivo, etapa: estado.etapa, rotulo: aviso.rotulo });
   if (textoLead) await falar(estado, phone, textoLead).catch(err =>
     console.error(`[agendamento] texto de passagem falhou para ${phone}: ${err.message}`));
   await avisarHumano(estado, phone, aviso).catch(err =>
@@ -120,6 +132,7 @@ async function buscarOpcoes(estado, { excluir = [] } = {}) {
   const r = await dep.hub.horarios({ preferencias: estado.preferencias || {}, excluir });
   if (r?.nutri_whatsapp) await whatsappDaElena(r.nutri_whatsapp);
   if (!r?.ok) throw Object.assign(new Error(`horarios: ${r?.motivo || 'sem resposta'}`), { tecnico: true });
+  estado.ultimaBuscaCasou = r.casouOpcoes !== false;
   return { opcoes: r.opcoes || [], casou: r.casouOpcoes !== false };
 }
 
@@ -139,9 +152,11 @@ export async function iniciarAgendamento({ phone, canal = 'inbound', nome = null
     opcoes: [], oferecidos: [], rodadas: 0, indefinidas: 0,
     iniciadoEm: dep.agora().toISOString(),
   };
+  registrar(estado, phone, 'iniciado', { origem: dadosLead?.source || null, preferencias: prefs });
   // Regra do Felipe (15/12): primeiro o dia da semana e o turno, depois a agenda.
   if (!prefs.dias.length || !prefs.turnos.length) {
     estado.etapa = 'preferencia';
+    registrar(estado, phone, 'pediu_preferencia', { tinha: prefs });
     await dep.salvarEstado(phone, estado);
     await falar(estado, phone, T.textoPedePreferencia({ nome, preferencias: prefs }));
     await dep.salvarEstado(phone, estado);
@@ -159,13 +174,13 @@ async function ofertar(estado, phone, { jaApresentou = false } = {}) {
   } catch (err) {
     console.error(`[agendamento] horários indisponíveis para ${phone}: ${err.message}`);
     return passarParaHumano(estado, phone, {
-      tipo: 'tecnico', rotulo: '🔧 Não consegui ler a agenda da Elena no Hub — marque você',
+      tipo: 'tecnico', motivo: 'tecnico', rotulo: '🔧 Não consegui ler a agenda da Elena no Hub — marque você',
       detalhe: `Erro: ${err.message}`, textoLead: T.TEXTO_PASSA_EQUIPE,
     });
   }
   if (!busca.opcoes.length) {
     return passarParaHumano(estado, phone, {
-      rotulo: '📭 Lead pronta para agendar, mas a agenda da Elena não tem horário livre',
+      motivo: 'sem_horario', rotulo: '📭 Lead pronta para agendar, mas a agenda da Elena não tem horário livre',
       detalhe: 'A agenda dela está toda ocupada ou bloqueada nos próximos dias. Libere um horário e marque com ela.',
       textoLead: T.TEXTO_SEM_HORARIO,
     });
@@ -182,6 +197,9 @@ async function ofertar(estado, phone, { jaApresentou = false } = {}) {
     temPreferencia: !!((p.dias || []).length || (p.turnos || []).length), jaApresentou,
   }));
   await dep.salvarEstado(phone, estado);
+  registrar(estado, phone, 'ofertou', {
+    opcoes: busca.opcoes, casou: busca.casou, temPreferencia: !!((p.dias || []).length || (p.turnos || []).length),
+  });
   console.log(`📅 [agendamento] ${phone}: ${busca.opcoes.length} horário(s) oferecido(s) (${estado.canal})`);
   return { ok: true, ofertou: true };
 }
@@ -193,12 +211,15 @@ async function naPreferencia(estado, phone, mensagem) {
   p.dias = [...new Set([...(p.dias || []), ...lido.dias])];
   p.turnos = [...new Set([...(p.turnos || []), ...lido.turnos])];
   estado.preferencias = p;
+  if (lido.dias.length || lido.turnos.length || lido.qualquer) {
+    registrar(estado, phone, 'preferencia_respondida', { dias: lido.dias, turnos: lido.turnos, qualquer: !!lido.qualquer });
+  }
   if (lido.dias.length || lido.turnos.length || lido.qualquer || estado.indefinidas >= 1) {
     return ofertar(estado, phone, { jaApresentou: true });
   }
   if (/\?/.test(mensagem)) {
     return passarParaHumano(estado, phone, {
-      rotulo: '❓ A lead fez uma pergunta antes de escolher o dia', textoDaLead: mensagem,
+      motivo: 'pergunta', rotulo: '❓ A lead fez uma pergunta antes de escolher o dia', textoDaLead: mensagem,
       textoLead: T.TEXTO_PASSA_EQUIPE,
     });
   }
@@ -226,7 +247,7 @@ export async function conduzirAgendamento({ phone, mensagem }) {
   } catch (err) {
     console.error(`❌ [agendamento] erro conduzindo ${phone}: ${err.message}`);
     await passarParaHumano(estado, phone, {
-      tipo: 'tecnico', rotulo: '🔧 Falha técnica no agendamento direto — assuma a conversa',
+      tipo: 'tecnico', motivo: 'tecnico', rotulo: '🔧 Falha técnica no agendamento direto — assuma a conversa',
       detalhe: `Erro: ${err.message}\nEtapa: ${estado.etapa}`, textoDaLead: mensagem, textoLead: T.TEXTO_FALHA,
     });
     return { tratado: true, humano: true };
@@ -250,14 +271,14 @@ async function naOferta(estado, phone, mensagem) {
   if (acao === 'outros_horarios') {
     if (estado.rodadas >= MAX_RODADAS) {
       return passarParaHumano(estado, phone, {
-        rotulo: '🗓️ Nenhum horário da Elena serviu para a lead',
+        motivo: 'nenhum_serviu', rotulo: '🗓️ Nenhum horário da Elena serviu para a lead',
         detalhe: `Ela recusou ${estado.oferecidos.length} horários oferecidos.`, textoDaLead: mensagem,
       });
     }
     const { opcoes } = await buscarOpcoes(estado, { excluir: estado.oferecidos });
     if (!opcoes.length) {
       return passarParaHumano(estado, phone, {
-        rotulo: '🗓️ Nenhum horário da Elena serviu e a agenda não tem outros',
+        motivo: 'sem_horario', rotulo: '🗓️ Nenhum horário da Elena serviu e a agenda não tem outros',
         detalhe: 'A agenda dela não tem outro horário livre nos próximos dias. Libere um horário e marque com ela.',
         textoDaLead: mensagem, textoLead: T.TEXTO_SEM_HORARIO,
       });
@@ -266,6 +287,7 @@ async function naOferta(estado, phone, mensagem) {
     estado.oferecidos.push(...opcoes);
     estado.rodadas += 1;
     estado.indefinidas = 0;
+    registrar(estado, phone, 'reofertou', { motivo: 'outros', rodada: estado.rodadas, opcoes });
     await falar(estado, phone, T.textoOutrasOpcoes({ opcoes, motivo: 'outros' }));
     await dep.salvarEstado(phone, estado);
     return { ok: true, reofertou: true };
@@ -273,7 +295,7 @@ async function naOferta(estado, phone, mensagem) {
 
   if (acao === 'desistiu') {
     return passarParaHumano(estado, phone, {
-      rotulo: estado.etapa === 'remarcacao' ? '↩️ Pediu para remarcar e depois desistiu' : '↩️ Estava agendando e desistiu',
+      motivo: 'desistiu', rotulo: estado.etapa === 'remarcacao' ? '↩️ Pediu para remarcar e depois desistiu' : '↩️ Estava agendando e desistiu',
       textoDaLead: mensagem, textoLead: 'Tudo bem! Se mudar de ideia, é só me chamar por aqui 🌿',
     });
   }
@@ -286,7 +308,7 @@ async function naOferta(estado, phone, mensagem) {
   }
 
   return passarParaHumano(estado, phone, {
-    rotulo: acao === 'pergunta' ? '❓ Fez uma pergunta no meio do agendamento' : '❓ Resposta que o agente não entendeu no agendamento',
+    motivo: acao === 'pergunta' ? 'pergunta' : 'nao_entendeu', rotulo: acao === 'pergunta' ? '❓ Fez uma pergunta no meio do agendamento' : '❓ Resposta que o agente não entendeu no agendamento',
     detalhe: `Horários oferecidos:\n${estado.opcoes.map((o, i) => `${i + 1}. ${new Date(o).toISOString()}`).join('\n')}`,
     textoDaLead: mensagem,
   });
@@ -314,6 +336,10 @@ async function marcar(estado, phone, inicio, mensagem) {
       ? T.textoRemarcado({ nome: estado.nome, inicio: estado.inicio, meetLink: estado.meetLink })
       : T.textoAgendado({ nome: estado.nome, inicio: estado.inicio, meetLink: estado.meetLink }));
     await dep.salvarEstado(phone, estado);
+    registrar(estado, phone, remarcacao ? 'remarcou' : 'agendou', {
+      inicio: estado.inicio, rodada: estado.rodadas, casou: estado.ultimaBuscaCasou !== false,
+      preferencias: estado.preferencias || {},
+    });
     await informarKarina(T.avisoAgendou({ nome: estado.nome, phone, inicio: estado.inicio, remarcacao }));
     console.log(`✅ [agendamento] ${phone} ${remarcacao ? 'remarcada' : 'agendada'}: card ${r.card_id} em ${estado.inicio}`);
     return { ok: true, agendou: true, cardId: r.card_id };
@@ -323,12 +349,13 @@ async function marcar(estado, phone, inicio, mensagem) {
     const { opcoes } = await buscarOpcoes(estado, { excluir: [inicio] });
     if (!opcoes.length) {
       return passarParaHumano(estado, phone, {
-        rotulo: '🗓️ O horário escolhido foi tomado e não sobrou outro na agenda da Elena',
+        motivo: 'sem_horario', rotulo: '🗓️ O horário escolhido foi tomado e não sobrou outro na agenda da Elena',
         textoDaLead: mensagem, textoLead: T.TEXTO_SEM_HORARIO,
       });
     }
     estado.opcoes = opcoes;
     estado.oferecidos.push(...opcoes.filter(o => !estado.oferecidos.includes(o)));
+    registrar(estado, phone, 'reofertou', { motivo: 'tomado', opcoes });
     await falar(estado, phone, T.textoOutrasOpcoes({ opcoes, motivo: 'tomado' }));
     await dep.salvarEstado(phone, estado);
     return { ok: true, reofertou: true };
@@ -338,13 +365,14 @@ async function marcar(estado, phone, inicio, mensagem) {
     estado.etapa = 'agendado';
     estado.cardId = r.card_id;
     estado.inicio = new Date(r.appointment_date).toISOString();
+    registrar(estado, phone, 'ja_agendada', { inicio: estado.inicio });
     await falar(estado, phone, T.textoJaAgendada({ inicio: estado.inicio }));
     await dep.salvarEstado(phone, estado);
     return { ok: true, jaAgendada: true };
   }
 
   return passarParaHumano(estado, phone, {
-    tipo: 'tecnico', rotulo: '🔧 O Hub recusou o agendamento — marque você',
+    tipo: 'tecnico', motivo: 'tecnico', rotulo: '🔧 O Hub recusou o agendamento — marque você',
     detalhe: `Horário escolhido: ${inicio}\nResposta do Hub: ${JSON.stringify(r || {}).slice(0, 300)}`,
     textoDaLead: mensagem, textoLead: T.TEXTO_FALHA,
   });
@@ -360,7 +388,7 @@ async function iniciarRemarcacao(estado, phone, mensagem) {
   const { opcoes } = await buscarOpcoes(estado, { excluir: estado.inicio ? [estado.inicio] : [] });
   if (!opcoes.length) {
     return passarParaHumano(estado, phone, {
-      rotulo: '🗓️ Quer remarcar, mas a agenda da Elena não tem outro horário',
+      motivo: 'sem_horario', rotulo: '🗓️ Quer remarcar, mas a agenda da Elena não tem outro horário',
       detalhe: 'O card está em "Reagendar". Abra horários "Disponível" e remarque com ela.',
       textoDaLead: mensagem, textoLead: T.TEXTO_SEM_HORARIO,
     });
@@ -368,6 +396,7 @@ async function iniciarRemarcacao(estado, phone, mensagem) {
   estado.opcoes = opcoes;
   estado.oferecidos = [...opcoes];
   estado.rodadas = 1;
+  registrar(estado, phone, 'quer_remarcar', { de: estado.inicio || null, opcoes });
   await falar(estado, phone, T.textoOutrasOpcoes({ opcoes, motivo: 'remarcar' }));
   await dep.salvarEstado(phone, estado);
   return { ok: true, remarcando: true };
@@ -376,6 +405,7 @@ async function iniciarRemarcacao(estado, phone, mensagem) {
 async function cancelar(estado, phone, mensagem) {
   const r = await dep.hub.resposta({ cardId: estado.cardId, phone, resposta: 'cancelou' });
   if (!r?.ok) throw new Error(`cancelamento recusado: ${r?.motivo || 'sem resposta'}`);
+  registrar(estado, phone, 'cancelou', { inicio: estado.inicio || null, etapa: estado.etapa });
   await falar(estado, phone, T.textoCancelou({ nome: estado.nome }));
   await dep.apagarEstado(phone);
   await informarKarina(`❌ ${estado.nome || phone} cancelou a pré-consulta de ${new Date(estado.inicio).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} com a Elena (card em Cancelada).\n💬 "${String(mensagem).slice(0, 200)}"\n🔗 https://wa.me/${phone}`);
@@ -394,6 +424,7 @@ async function naConfirmacao(estado, phone, mensagem) {
     const r = await dep.hub.resposta({ cardId: estado.cardId, phone, resposta: 'confirmou' });
     if (!r?.ok) throw new Error(`confirmação recusada: ${r?.motivo || 'sem resposta'}`);
     estado.etapa = 'agendado';
+    registrar(estado, phone, 'confirmou', { inicio: estado.inicio });
     await falar(estado, phone, T.textoConfirmou({ inicio: estado.inicio, nutri: estado.nutri || 'Elena' }));
     await dep.salvarEstado(phone, estado);
     console.log(`👍 [agendamento] ${phone} confirmou (card ${estado.cardId})`);
@@ -402,7 +433,7 @@ async function naConfirmacao(estado, phone, mensagem) {
   if (acao === 'remarcar') return iniciarRemarcacao(estado, phone, mensagem);
   if (acao === 'cancelou') return cancelar(estado, phone, mensagem);
   return passarParaHumano(estado, phone, {
-    rotulo: '❓ Respondeu a confirmação da véspera com algo que o agente não trata',
+    motivo: 'nao_entendeu', rotulo: '❓ Respondeu a confirmação da véspera com algo que o agente não trata',
     detalhe: `Pré-consulta: ${estado.inicio}`, textoDaLead: mensagem,
   });
 }
@@ -415,7 +446,7 @@ async function jaAgendado(estado, phone, mensagem) {
   if (acao === 'remarcar') return iniciarRemarcacao(estado, phone, mensagem);
   if (acao === 'cancelou') return cancelar(estado, phone, mensagem);
   return passarParaHumano(estado, phone, {
-    rotulo: '❓ Mensagem depois de agendada que o agente não trata',
+    motivo: 'nao_entendeu', rotulo: '❓ Mensagem depois de agendada que o agente não trata',
     detalhe: estado.inicio ? `Pré-consulta: ${estado.inicio}` : null, textoDaLead: mensagem,
   });
 }
@@ -465,6 +496,7 @@ export async function varrerConfirmacoes() {
       }), { skipDelay: true });
       await dep.salvarEstado(phone, estado);
       enviadas.push(c.card_id);
+      registrar(estado, phone, 'confirmacao_enviada', { inicio, comJornada: !!c.jornada_url });
       console.log(`📨 [agendamento] confirmação da véspera enviada a ${phone} (card ${c.card_id})`);
     } catch (err) {
       console.error(`❌ [agendamento] confirmação não saiu para ${phone}: ${err.message}`);

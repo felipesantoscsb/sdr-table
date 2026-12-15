@@ -136,6 +136,7 @@ function cenario({ hub = {}, classificar = async () => ({ acao: 'outro', opcao: 
   const avisos = [];
   const humanos = [];
   const hubChamadas = [];
+  const eventos = [];
   const hubPadrao = {
     horarios: async () => ({ ok: true, opcoes: [A, B, C], casouOpcoes: true, nutri_whatsapp: '5511900000001' }),
     reservar: async (d) => ({ ok: true, card_id: 77, appointment_date: d.inicio, meet_link: 'https://meet.google.com/xyz' }),
@@ -158,10 +159,11 @@ function cenario({ hub = {}, classificar = async () => ({ acao: 'outro', opcao: 
     lerEstado: async (phone) => (estados.has(phone) ? structuredClone(estados.get(phone)) : null),
     salvarEstado: async (phone, e) => { estados.set(phone, structuredClone(e)); },
     apagarEstado: async (phone) => { estados.delete(phone); },
+    evento: (d) => { eventos.push(d); },
     lerConfig: async () => null,
     salvarConfig: async () => {},
   });
-  return { estados, enviadas, avisos, humanos, hubChamadas };
+  return { estados, enviadas, avisos, humanos, hubChamadas, eventos };
 }
 test.afterEach(() => ag.resetAgendamentoTestDependencies());
 
@@ -189,6 +191,11 @@ test('oferta → "2" → reserva no Hub → confirmação com Meet; a Karina é 
   assert.equal(c.estados.get(P).cardId, 77);
   assert.deepEqual(c.avisos.map(a => a.destinos), [['5511977130088']], 'só a Karina, informativo');
   assert.match(c.avisos[0].texto, /Agendei/);
+  assert.deepEqual(c.eventos.map(e => e.tipo), ['iniciado', 'ofertou', 'agendou']);
+  const ag2 = c.eventos.at(-1);
+  assert.equal(ag2.cardId, 77);
+  assert.equal(ag2.canal, 'inbound');
+  assert.equal(ag2.detalhe.inicio, B);
 });
 
 test('sem dia e turno: pergunta primeiro, sem olhar a agenda; a resposta vira a busca', async () => {
@@ -245,6 +252,7 @@ test('sem nenhum horário livre: texto de agenda cheia e caso para a Karina', as
   assert.match(c.avisos[0].texto, /não tem horário livre/);
   assert.deepEqual(c.humanos, [P]);
   assert.equal(c.estados.has(P), false);
+  assert.deepEqual(c.eventos.map(e => [e.tipo, e.detalhe.motivo]).at(-1), ['humano', 'sem_horario']);
 });
 
 test('no recesso o caso vai para a Elena e o Felipe, com orientação de chamar pelo WhatsApp dela', async () => {
