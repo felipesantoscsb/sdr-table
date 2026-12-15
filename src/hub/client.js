@@ -252,3 +252,41 @@ export async function registrarDesfechoOferta({ cardId, desfecho, objecao = null
     return false;
   }
 }
+
+// ─── Agente da Ruptura no número oficial (15/12/2026) ───────────────────────
+// O texto sai pelo Hub, que é dono do número oficial e do histórico do CRM.
+// O Hub recusa (409) se a conversa não é mais do agente, se a janela de 24h
+// fechou, se ela pediu para sair ou se está fora das 9h às 20h.
+
+const HUB_AGENTE_OFICIAL_URL = (process.env.HUB_AGENTE_OFICIAL_URL
+  || 'https://crm.tableclinic.com.br/webhook/agente-oficial').replace(/\/$/, '');
+
+async function postAgenteOficial(caminho, corpo) {
+  if (!HUB_SECRET) throw new Error('HUB_WEBHOOK_SECRET ausente');
+  try {
+    const res = await axios.post(`${HUB_AGENTE_OFICIAL_URL}/${caminho}`, corpo, {
+      headers: { 'Content-Type': 'application/json', 'x-webhook-secret': HUB_SECRET },
+      timeout: 20_000,
+    });
+    return { ok: true, ...res.data };
+  } catch (err) {
+    if (err.response?.status === 409) return { ok: false, recusado: true, ...(err.response.data || {}) };
+    throw err;
+  }
+}
+
+export function enviarPeloOficial({ phone, body }) {
+  return postAgenteOficial('enviar', { phone, body });
+}
+
+export function handoffOficial({ phone, motivo, resumo, nome, textoDaLead, campanha }) {
+  return postAgenteOficial('handoff', { phone, motivo, resumo, nome, texto_da_lead: textoDaLead, campanha });
+}
+
+export function encerrarOficial({ phone, motivo, resumo }) {
+  return postAgenteOficial('encerrar', { phone, motivo, resumo });
+}
+
+export function assumirOficial({ phone }) {
+  return postAgenteOficial('assumir', { phone });
+}

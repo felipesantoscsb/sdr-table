@@ -18,6 +18,18 @@
 //                 Corrige o que o agente disse de errado, sem link e sem venda,
 //                 e avisa a Karina de novo. A conversa continua com ela.
 //
+// Número OFICIAL (Meta), casos com "canal": "oficial" (15/12/2026). Saem
+// pelo Hub (/webhook/agente-oficial), só em texto livre dentro da janela de
+// 24h da última mensagem dela ("janela_ate" no arquivo de casos) e das 9h às
+// 20h. O Hub confere de novo e recusa se alguém já respondeu.
+//   oficial_pergunta_table   perguntou o que é a Table Clinic
+//   oficial_reagendar        "Quero Reagendar": a Karina assume (handoff)
+//   oficial_saudade          carinho com saudade (ex-paciente)
+//   oficial_coracoes         só corações
+//   oficial_acolhimento      cirurgia, doença ou luto: só acolhimento, o agente sai
+//   nao_responder            bot de outra empresa, ou a mesma pessoa já está
+//                            sendo atendida em outro canal
+//
 // Os textos são fixos (o dono aprova o texto exato) e passam pelas mesmas
 // travas do agente antes de sair.
 
@@ -50,6 +62,35 @@ export function textoRetomada({ tipo, perfil = 'geral' }) {
       `${textoValor(perfil)} Se ficar alguma dúvida, é só me chamar aqui.`,
     ].join('\n\n');
   }
+  if (tipo === 'oficial_pergunta_table') {
+    return [
+      'Oi! Aqui é da equipe da Evelyn Liu, desculpa a demora pra te responder.',
+      'A Table Clinic é a clínica de nutrição comportamental da Evelyn, online e presencial em São Paulo. A gente olha pro que acontece antes da comida.',
+      `O convite que você recebeu é pra Ruptura: 8 semanas ao vivo com a Evelyn pelo Zoom, toda segunda às 20h, a partir de 11/1, com as aulas gravadas. ${textoValor(perfil)} Aqui está o link com todos os detalhes: ${link}`,
+      'Se ficar alguma dúvida, me conta por aqui.',
+    ].join('\n\n');
+  }
+  if (tipo === 'oficial_reagendar') {
+    return 'Oi! Aqui é da equipe da Evelyn Liu, desculpa a demora pra te responder. Quem cuida da agenda é a Karina, da equipe, e ela vai falar com você por aqui mesmo pra reagendar, tá?';
+  }
+  if (tipo === 'oficial_saudade') {
+    return [
+      'Oi! Que carinho receber isso, obrigada. A saudade é daqui também.',
+      `Se quiser ver com calma o convite da Evelyn, os detalhes da Ruptura estão aqui: ${link}`,
+      'Qualquer dúvida, é só me chamar.',
+    ].join('\n\n');
+  }
+  if (tipo === 'oficial_coracoes') {
+    return [
+      'Oi! Que carinho, obrigada 🩷',
+      `Se quiser ver com calma o convite da Evelyn, os detalhes da Ruptura estão aqui: ${link}`,
+      'Qualquer dúvida, é só me chamar.',
+    ].join('\n\n');
+  }
+  if (tipo === 'oficial_acolhimento') {
+    return 'Oi! Aqui é da equipe da Evelyn Liu. Obrigada por contar pra gente. Desejamos que corra tudo bem e que a recuperação seja tranquila. Cuida de você agora, e quando quiser conversar, é só chamar por aqui.';
+  }
+  if (tipo === 'nao_responder') return '';
   if (tipo === 'reclamacao') {
     return [
       'Oi! Aqui é da equipe da Evelyn. Te devo uma correção e um pedido de desculpas: a sessão individual com a nutricionista faz parte do Protocolo Raiz, que você já comprou. Você tem direito a ela, sem precisar comprar A Ruptura.',
@@ -71,9 +112,33 @@ export function problemaDoTexto(texto, perfil) {
 
 const ultimos4 = (p) => String(p).replace(/\D/g, '').slice(-4);
 
+/**
+ * Até quando dá para mandar texto livre: o último momento das 9h às 20h antes
+ * de a janela de 24h fechar. null se já passou.
+ */
+export function prazoOficial(janelaAte, agora = new Date()) {
+  if (!janelaAte) return null;
+  const fim24h = new Date(janelaAte);
+  const b = new Date(fim24h.toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
+  const deslocamento = fim24h.getTime() - b.getTime();
+  const h = b.getHours();
+  let prazoBR = b;
+  if (h >= JANELA_SEGURA.fim) { prazoBR = new Date(b); prazoBR.setHours(JANELA_SEGURA.fim, 0, 0, 0); }
+  else if (h < JANELA_SEGURA.inicio) { prazoBR = new Date(b); prazoBR.setDate(prazoBR.getDate() - 1); prazoBR.setHours(JANELA_SEGURA.fim, 0, 0, 0); }
+  const prazo = new Date(prazoBR.getTime() + deslocamento);
+  return prazo > agora ? prazo : null;
+}
+const horaBR = (d) => d.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
 // ─── Estado (só leitura na simulação) ──────────────────────────────────────
 
 async function conferir(caso, store) {
+  if (caso.canal === 'oficial') {
+    if (caso.tipo === 'nao_responder') return { pular: true, nota: caso.nota || 'não responder' };
+    const prazo = prazoOficial(caso.janela_ate);
+    if (!prazo) return { pular: true, nota: 'janela de 24h já fechou: só com modelo aprovado' };
+    return { pular: false, nota: `cabe em texto livre até ${horaBR(prazo)} (Hub confere de novo)` };
+  }
   if (!store) return { pular: false, nota: 'sem Redis: estado não conferido' };
   if (await store.isBlocked(caso.phone)) return { pular: true, nota: 'número bloqueado (opt-out)' };
   const temConv = await store.temConversaInbound(caso.phone);
@@ -100,6 +165,26 @@ async function conferir(caso, store) {
     return { pular: false, nota: 'segue com a Karina (handoff mantido)' };
   }
   return { pular: true, nota: 'tipo desconhecido' };
+}
+
+// ─── Envio pelo número oficial (via Hub) ───────────────────────────────────
+
+async function enviarOficial(caso, perfil, texto) {
+  const hub = await import('../src/hub/client.js');
+  const of = await import('../src/inbound/rupturaOficial.js');
+  const assumiu = await hub.assumirOficial({ phone: caso.phone });
+  if (!assumiu.ok) { console.log(`   pulado: ${assumiu.motivo || 'Hub recusou'}`); return true; }
+  const envio = await hub.enviarPeloOficial({ phone: caso.phone, body: texto });
+  if (!envio.ok) { console.error(`   Hub recusou o envio (${envio.motivo}): parei aqui.`); return false; }
+  // Estado do agente, para a conversa seguir se ela responder.
+  await of.receberEstadoRetomada({ phone: caso.phone, campanha: caso.campanha, ela: caso.ela, texto, perfil });
+  if (caso.tipo === 'oficial_reagendar') {
+    await hub.handoffOficial({ phone: caso.phone, motivo: 'quer_agendar', resumo: `Respondeu "${caso.ela}" ao convite da Ruptura. Já foi avisada de que você fala com ela por aqui pra reagendar.`, textoDaLead: caso.ela, campanha: caso.campanha?.nome });
+  } else if (caso.tipo === 'oficial_acolhimento') {
+    await hub.encerrarOficial({ phone: caso.phone, motivo: 'acolhimento_cirurgia', resumo: 'O agente acolheu e saiu da conversa, sem oferta.' });
+  }
+  console.log('   enviado pelo oficial.');
+  return true;
 }
 
 // ─── Execução ──────────────────────────────────────────────────────────────
@@ -141,12 +226,20 @@ async function main() {
   for (const caso of casos) {
     const perfil = ['pr', 'valor', 'geral'].includes(caso.perfil) ? caso.perfil : 'geral';
     const texto = textoRetomada({ tipo: caso.tipo, perfil });
-    const problema = problemaDoTexto(texto, perfil);
+    const problema = texto ? problemaDoTexto(texto, perfil) : null;
     const conf = await conferir(caso, store);
-    console.log(`\n--- final ${ultimos4(caso.phone)} · perfil ${perfil} · ${caso.tipo} · ${conf.pular ? 'PULA' : 'envia'} (${conf.nota})${problema ? ` · TRAVA: ${problema}` : ''}`);
-    console.log(texto);
+    const canal = caso.canal === 'oficial' ? `oficial, conversa ${caso.conversa || '?'}, campanha ${caso.campanha?.id ?? '-'}` : 'inbound';
+    console.log(`\n--- final ${ultimos4(caso.phone)} · ${canal} · perfil ${perfil} · ${caso.tipo} · ${conf.pular ? 'PULA' : 'envia'} (${conf.nota})${problema ? ` · TRAVA: ${problema}` : ''}`);
+    if (caso.ela) console.log(`ela escreveu: ${JSON.stringify(caso.ela)}`);
+    console.log(texto || '(nada)');
     if (problema) { problemas++; continue; }
     if (!enviar || conf.pular) continue;
+
+    if (caso.canal === 'oficial') {
+      const ok = await enviarOficial(caso, perfil, texto);
+      if (!ok) break;
+      continue;
+    }
 
     // Envio real, um por vez, pelo número do inbound.
     const { sendInboundMessage } = await import('../src/zapi/senderInbound.js');
