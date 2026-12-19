@@ -83,11 +83,19 @@ test('confirmação inequívoca: "sim", "confirmo"; nada com "não", remarcar ou
 });
 
 test('classificação do modelo fora do formato vira "outro"', () => {
-  assert.deepEqual(R.normalizarClassificacao('oferta', { acao: 'escolheu', opcao: 2 }, 3), { acao: 'escolheu', opcao: 2 });
+  const V = { dias: [], turnos: [] };
+  assert.deepEqual(R.normalizarClassificacao('oferta', { acao: 'escolheu', opcao: 2 }, 3), { acao: 'escolheu', opcao: 2, ...V });
   assert.deepEqual(R.normalizarClassificacao('oferta', { acao: 'escolheu', opcao: 5 }, 3), { acao: 'outro', opcao: null });
-  assert.deepEqual(R.normalizarClassificacao('confirmacao', { acao: 'escolheu', opcao: 1 }, 0), { acao: 'outro', opcao: null });
-  assert.deepEqual(R.normalizarClassificacao('agendado', { acao: 'agradecimento' }), { acao: 'agradecimento', opcao: null });
-  assert.deepEqual(R.normalizarClassificacao('remarcacao', { acao: 'outros_horarios' }), { acao: 'outros_horarios', opcao: null });
+  assert.deepEqual(R.normalizarClassificacao('confirmacao', { acao: 'escolheu', opcao: 1 }, 0), { acao: 'outro', opcao: null, ...V });
+  assert.deepEqual(R.normalizarClassificacao('agendado', { acao: 'agradecimento' }), { acao: 'agradecimento', opcao: null, ...V });
+  assert.deepEqual(R.normalizarClassificacao('remarcacao', { acao: 'outros_horarios' }), { acao: 'outros_horarios', opcao: null, ...V });
+  assert.deepEqual(R.normalizarClassificacao('oferta', { acao: 'outros_horarios', dias: ['qui', 'xyz'], turnos: ['manha', 'madrugada'] }),
+    { acao: 'outros_horarios', opcao: null, dias: ['qui'], turnos: ['manha'] });
+});
+
+test('aceite de um horário único: "pode ser", "sim", "fechado"; nada com "não", "mas" ou pergunta', () => {
+  for (const t of ['pode ser', 'Pode ser sim!', 'sim', 'fechado', 'perfeito 😊', 'bora', 'ok', 'ótimo', 'pode marcar']) assert.equal(R.aceitouHorario(t), true, t);
+  for (const t of ['não posso', 'pode ser, mas prefiro de manhã', 'pode ser às 16h?', 'melhor quinta', 'outro horário']) assert.equal(R.aceitouHorario(t), false, t);
 });
 
 test('pedido ao classificador leva as opções numeradas e a resposta', () => {
@@ -97,13 +105,21 @@ test('pedido ao classificador leva as opções numeradas e a resposta', () => {
   assert.match(p, /a de quarta/);
 });
 
+test('textos: oferta de um horário só, e numerada se vier mais de um', () => {
+  const um = T.textoOferta({ nome: 'maria silva', opcoes: [brt('2026-12-16', '14:00')] });
+  assert.match(um, /^Que bom, Maria!/);
+  assert.match(um, /A Elena tem horário \*quarta-feira, 16\/12, às 14h\*\. Pode ser\?/);
+  assert.doesNotMatch(um, /1️⃣/);
+  assert.match(T.textoOutrasOpcoes({ opcoes: [brt('2026-12-17', '09:00')] }), /^Claro! Então que tal \*quinta-feira, 17\/12, às 9h\*\?/);
+});
+
 test('textos: oferta numerada, sem nome placeholder, e véspera com jornada e Meet', () => {
   const o = T.textoOferta({ nome: 'maria silva', opcoes: [brt('2026-12-16', '14:00'), brt('2026-12-17', '09:00')] });
   assert.match(o, /^Que bom, Maria!/);
   assert.match(o, /1️⃣ quarta, 16\/12, às 14h\n2️⃣ quinta, 17\/12, às 9h/);
   assert.match(o, /Elena/);
   assert.doesNotMatch(T.textoOferta({ nome: 'Lead inbound', opcoes: [brt('2026-12-16', '14:00')] }), /Lead/);
-  assert.match(T.textoOferta({ nome: 'Ana', opcoes: [brt('2026-12-16', '14:00')], casouPreferencia: false }), /período que você comentou/);
+  assert.match(T.textoOferta({ nome: 'Ana', opcoes: [brt('2026-12-16', '14:00')], casouPreferencia: false }), /Nesse período a agenda da Elena já está cheia/);
   const v = T.textoConfirmacaoVespera({
     nome: 'Ana', inicio: brt('2026-12-16', '14:00'), jornadaUrl: 'https://crm.tableclinic.com.br/jornada/ana-x',
     meetLink: 'https://meet.google.com/abc', agora: new Date(brt('2026-12-15', '10:00')),

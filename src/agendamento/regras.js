@@ -189,6 +189,9 @@ export const ACOES = {
   agendado: ['agradecimento', 'remarcar', 'cancelou', 'pergunta', 'outro'],
 };
 
+const SIGLAS_DIA = ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'];
+const SIGLAS_TURNO = ['manha', 'tarde', 'noite'];
+
 export function normalizarClassificacao(etapa, bruto = {}, totalOpcoes = 0) {
   const validas = ACOES[etapa === 'remarcacao' ? 'oferta' : etapa] || ACOES.oferta;
   const acao = validas.includes(bruto?.acao) ? bruto.acao : 'outro';
@@ -197,10 +200,25 @@ export function normalizarClassificacao(etapa, bruto = {}, totalOpcoes = 0) {
     return { acao: 'outro', opcao: null };
   }
   if (acao !== 'escolheu') opcao = null;
-  return { acao, opcao };
+  // Em "outros_horarios", o dia e o turno que ela diz que PODE (não os que recusa).
+  const dias = acao === 'outros_horarios' ? [...new Set((bruto?.dias || []).filter(d => SIGLAS_DIA.includes(d)))] : [];
+  const turnos = acao === 'outros_horarios' ? [...new Set((bruto?.turnos || []).filter(t => SIGLAS_TURNO.includes(t)))] : [];
+  return { acao, opcao, dias, turnos };
+}
+
+/**
+ * Aceite de um horário único ("pode ser?"): "sim", "pode", "pode ser",
+ * "fechado", "bora", "ótimo"... Qualquer "não", "mas", pergunta, fica de fora.
+ */
+export function aceitouHorario(texto) {
+  if (confirmacaoInequivoca(texto)) return true;
+  const t = String(texto || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (!t || t.length > 50 || t.includes('?')) return false;
+  if (/\b(nao|mas|porem|so que|outro|outra|melhor|prefiro|trocar|mudar)\b/.test(t)) return false;
+  return /^(pode ser|pode sim|pode|bora|beleza|blz|otimo|show|isso|fechou|top|maravilha|perfeito|otima|excelente|marca|pode marcar|quero|quero sim|ta bom|esta bom|ta otimo|serve|serve sim|da sim|consigo|consigo sim)([\s!.,;😊🥰🙏👍✅🌿❤️]+.{0,30})?$/u.test(t);
 }
 
 /** Quantas rodadas de "nenhum desses serve" antes de passar para uma pessoa. */
-export const MAX_RODADAS = 3;
+export const MAX_RODADAS = 4;
 /** Quantas respostas sem sentido seguidas antes de passar para uma pessoa. */
 export const MAX_INDEFINIDAS = 2;
