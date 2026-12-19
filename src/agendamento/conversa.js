@@ -22,7 +22,7 @@ import { classificarResposta } from './classificador.js';
 import { registrarEventoAgenda } from './eventos.js';
 import {
   agendamentoDiretoLigado, confirmacaoLigada, emRecesso, destinosHumanos,
-  opcaoEscolhida, confirmacaoInequivoca, preferenciasDoTexto, MAX_RODADAS, MAX_INDEFINIDAS, BRT_OFFSET_MS,
+  opcaoEscolhida, confirmacaoInequivoca, aceitouHorario, preferenciasDoTexto, MAX_RODADAS, MAX_INDEFINIDAS, BRT_OFFSET_MS,
 } from './regras.js';
 import * as T from './textos.js';
 
@@ -136,7 +136,9 @@ async function buscarOpcoes(estado, { excluir = [] } = {}) {
   if (r?.nutri_whatsapp) await whatsappDaElena(r.nutri_whatsapp);
   if (!r?.ok) throw Object.assign(new Error(`horarios: ${r?.motivo || 'sem resposta'}`), { tecnico: true });
   estado.ultimaBuscaCasou = r.casouOpcoes !== false;
-  return { opcoes: r.opcoes || [], casou: r.casouOpcoes !== false };
+  // Um horário por vez: o primeiro que o Hub escolheu. Se ela recusar, busca
+  // de novo excluindo o que já foi oferecido.
+  return { opcoes: (r.opcoes || []).slice(0, 1), casou: r.casouOpcoes !== false };
 }
 
 // ─── Início: no lugar do handoff de agenda ──────────────────────────────────
@@ -261,13 +263,16 @@ export async function conduzirAgendamento({ phone, mensagem }) {
 async function naOferta(estado, phone, mensagem) {
   const total = estado.opcoes.length;
   let escolha = opcaoEscolhida(mensagem, total);
+  if (!escolha && total === 1 && aceitouHorario(mensagem)) escolha = 1;
   let acao = escolha ? 'escolheu' : null;
+  let pode = { dias: [], turnos: [] };
   if (!acao) {
     const c = await dep.classificar({
       etapa: estado.etapa, mensagem, opcoes: estado.opcoes, inicio: estado.inicio || null,
       ultimaDoAgente: estado.ultimaDoAgente || '',
     });
     acao = c.acao; escolha = c.opcao;
+    pode = { dias: c.dias || [], turnos: c.turnos || [] };
   }
 
   if (acao === 'escolheu') return marcar(estado, phone, estado.opcoes[escolha - 1], mensagem);
@@ -278,6 +283,18 @@ async function naOferta(estado, phone, mensagem) {
         motivo: 'nenhum_serviu', rotulo: '🗓️ Nenhum horário da Elena serviu para a lead',
         detalhe: `Ela recusou ${estado.oferecidos.length} horários oferecidos.`, textoDaLead: mensagem,
       });
+    }
+    // Ela disse quando pode ("só quinta de manhã"): a próxima busca usa isso.
+    if (!pode.dias.length && !pode.turnos.length && !/\bn[aã]o\b/i.test(mensagem)) {
+      const lido = preferenciasDoTexto(mensagem, dep.agora());
+      pode = { dias: lido.dias, turnos: lido.turnos };
+    }
+    if (pode.dias.length || pode.turnos.length) {
+      const atual = estado.preferencias || {};
+      estado.preferencias = {
+        dias: pode.dias.length ? pode.dias : (pode.turnos.length ? [] : atual.dias || []),
+        turnos: pode.turnos.length ? pode.turnos : (atual.turnos || []),
+      };
     }
     const { opcoes } = await buscarOpcoes(estado, { excluir: estado.oferecidos });
     if (!opcoes.length) {
@@ -291,8 +308,11 @@ async function naOferta(estado, phone, mensagem) {
     estado.oferecidos.push(...opcoes);
     estado.rodadas += 1;
     estado.indefinidas = 0;
-    registrar(estado, phone, 'reofertou', { motivo: 'outros', rodada: estado.rodadas, opcoes });
-    await falar(estado, phone, T.textoOutrasOpcoes({ opcoes, motivo: 'outros' }));
+    registrar(estado, phone, 'reofertou', { motivo: 'outros', rodada: estado.rodadas, opcoes, preferencias: estado.preferencias });
+    const novoPeriodo = pode.dias.length || pode.turnos.length;
+    await falar(estado, phone, novoPeriodo
+      ? T.textoOferta({ nome: estado.nome, opcoes, casouPreferencia: estado.ultimaBuscaCasou !== false, temPreferencia: true, jaApresentou: true })
+      : T.textoOutrasOpcoes({ opcoes, motivo: 'outros' }));
     await dep.salvarEstado(phone, estado);
     return { ok: true, reofertou: true };
   }

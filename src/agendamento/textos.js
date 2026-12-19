@@ -50,7 +50,19 @@ export const TEXTO_PEDE_PREFERENCIA_DE_NOVO = 'Me diz só o dia da semana e o tu
  * Oferta de horários. Quando a pergunta de dia/turno já foi feita, não repete
  * a apresentação (jaApresentou).
  */
+const SE_NAO_DER = 'Se não der, é só me dizer outro dia ou turno que eu procuro 😊';
+
 export function textoOferta({ nome, opcoes, casouPreferencia = true, temPreferencia = true, jaApresentou = false, tipoAbertura = 'padrao' }) {
+  // Um horário só (decisão do Felipe, 19/12/2026): não encher a lead de opções.
+  if (opcoes.length === 1) {
+    const h = `*${rotuloLongo(opcoes[0])}*`;
+    const frase = !temPreferencia
+      ? `O próximo horário da Elena é ${h}. Pode ser?`
+      : casouPreferencia
+        ? `A Elena tem horário ${h}. Pode ser?`
+        : `Nesse período a agenda da Elena já está cheia 😕 O horário mais próximo que ela tem é ${h}. Pode ser?`;
+    return [...(jaApresentou ? [] : [abertura(nome, tipoAbertura), '']), frase, '', SE_NAO_DER].join('\n');
+  }
   const intro = !temPreferencia
     ? 'Estes são os próximos horários da Elena:'
     : casouPreferencia
@@ -67,6 +79,15 @@ export function textoOferta({ nome, opcoes, casouPreferencia = true, temPreferen
 
 /** Nova rodada de horários (não serviu, horário tomado ou remarcação). */
 export function textoOutrasOpcoes({ opcoes, motivo = 'outros' }) {
+  if (opcoes.length === 1) {
+    const h = `*${rotuloLongo(opcoes[0])}*`;
+    const frase = {
+      outros: `Claro! Então que tal ${h}?`,
+      tomado: `Esse horário acabou de ser preenchido 😕 Mas a Elena tem ${h}. Pode ser?`,
+      remarcar: `Sem problema, a gente remarca! A Elena tem ${h}. Pode ser?`,
+    }[motivo] || `A Elena tem ${h}. Pode ser?`;
+    return [frase, '', SE_NAO_DER].join('\n');
+  }
   const abertura = {
     outros: 'Claro! Olhei de novo a agenda da Elena e tenho também:',
     tomado: 'Esse horário acabou de ser preenchido 😕 Mas tenho estes:',
@@ -77,6 +98,9 @@ export function textoOutrasOpcoes({ opcoes, motivo = 'outros' }) {
 
 /** Lembrete curto quando a resposta não deu para entender. */
 export function textoPedeNumero({ opcoes }) {
+  if (opcoes.length === 1) {
+    return `Só pra eu marcar certinho: posso deixar sua pré-consulta para *${rotuloLongo(opcoes[0])}*? Me responde com sim ou não 🙂`;
+  }
   return [
     'Só pra eu marcar certinho: qual destes horários você prefere?',
     listaOpcoes(opcoes),

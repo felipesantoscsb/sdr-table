@@ -15,11 +15,12 @@ function cliente() {
 
 const SISTEMA = `Você lê a resposta de uma pessoa no WhatsApp durante o agendamento de uma pré-consulta de nutrição e devolve SÓ um JSON, sem texto em volta.
 
-Formato: {"acao": "<uma das ações permitidas>", "opcao": <número da opção ou null>}
+Formato: {"acao": "<uma das ações permitidas>", "opcao": <número da opção ou null>, "dias": [], "turnos": []}
 
 Regras:
 - "escolheu": ela escolheu claramente UMA das opções listadas (pelo número, pelo dia ou pelo horário). Preencha "opcao" com o número da lista. Se ela citar um dia/horário que NÃO está na lista, não é "escolheu".
-- "outros_horarios": nenhuma opção serve, ou ela pede outro dia/horário, ou diz quando pode (ex.: "só consigo à noite").
+- Se só houver UMA opção e ela aceitar ("sim", "pode ser", "fechado", "ótimo"), é "escolheu" com "opcao": 1.
+- "outros_horarios": nenhuma opção serve, ou ela pede outro dia/horário, ou diz quando pode (ex.: "só consigo à noite"). Nesse caso preencha "dias" (seg, ter, qua, qui, sex, sab, dom) e "turnos" (manha, tarde, noite) SÓ com o que ela diz que PODE; o que ela recusa não entra. Sem indicação, listas vazias.
 - "desistiu": não quer mais marcar.
 - "confirmou": confirma que vai participar.
 - "remarcar": quer mudar o dia ou o horário, ou diz que não vai poder naquele horário mas quer outro.
