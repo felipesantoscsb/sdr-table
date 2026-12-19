@@ -475,3 +475,44 @@ test('ponta a ponta no número do SDR: confirmação da véspera para quem a Kar
   assert.deepEqual(resp.data, { card_id: 55, phone, resposta: 'confirmou' });
   assert.match(enviadasPara('karina', phone)[1].data.message, /confirmado/);
 });
+
+test('compradora do PR: o Hub aciona, o agente se apresenta, pergunta o dia e marca; fora da janela adia', async () => {
+  const { handleIniciarAgendamento } = await import('../src/agendamento/webhook.js');
+  const phone = '5511933332222';
+  const resposta = () => { const r = { code: 200, body: null }; r.status = (c) => { r.code = c; return r; }; r.json = (b) => { r.body = b; return r; }; return r; };
+  hubResponde = (caminho, d) => {
+    if (caminho === 'horarios') return { ok: true, opcoes: [A, B, C], casouOpcoes: true };
+    if (caminho === 'reservar') return { ok: true, card_id: 900, appointment_date: d.inicio, meet_link: null };
+    return { ok: true };
+  };
+  const req = { headers: { 'x-webhook-secret': process.env.WEBHOOK_SECRET }, body: { phone, nome: 'Paula Lima', horario: 'Tarde', abertura: 'pr', source: 'pr_formulario' } };
+
+  ag.setAgendamentoTestDependencies({ agora: () => new Date(brt('2026-12-19', '21:10')) });
+  let r = resposta(); await handleIniciarAgendamento(req, r);
+  assert.deepEqual(r.body, { ok: false, motivo: 'fora_da_janela' });
+  assert.equal(enviadasPara('karina', phone).length, 0);
+
+  ag.setAgendamentoTestDependencies({ agora: () => new Date(brt('2026-12-19', '10:10')) });
+  r = resposta(); await handleIniciarAgendamento({ ...req, headers: {} }, r);
+  assert.equal(r.code, 401);
+  r = resposta(); await handleIniciarAgendamento(req, r);
+  assert.equal(r.body.iniciado, true);
+  const abertura = enviadasPara('karina', phone)[0].data.message;
+  assert.match(abertura, /^Oi, Paula! Tudo bem\? Aqui é da Table Clinic 🌿 Recebemos o seu formulário do Protocolo Raiz/);
+  assert.match(abertura, /Qual dia da semana fica melhor pra você\?$/, 'o turno veio do formulário');
+  r = resposta(); await handleIniciarAgendamento(req, r);
+  assert.deepEqual(r.body, { ok: true, ja: true }, 'repetir não manda de novo');
+  assert.equal(enviadasPara('karina', phone).length, 1);
+
+  await chegaSdr(phone, 'quarta');
+  await aguardar(() => enviadasPara('karina', phone).length === 2);
+  const busca = chamadas.filter(c => c.url.endsWith('/agendamento-direto/horarios')).at(-1);
+  assert.deepEqual(busca.data.preferencias, { dias: ['qua'], turnos: ['tarde'] });
+  await chegaSdr(phone, '1');
+  await aguardar(() => enviadasPara('karina', phone).length === 3);
+  const reserva = chamadas.filter(c => c.url.endsWith('/agendamento-direto/reservar')).at(-1);
+  assert.equal(reserva.data.phone, phone);
+  assert.equal(reserva.data.inicio, A);
+  assert.equal(reserva.data.canal, 'sdr');
+  assert.match(enviadasPara('karina', phone)[2].data.message, /^Prontinho, Paula!/);
+});

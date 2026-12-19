@@ -16,8 +16,14 @@ function listaOpcoes(opcoes) {
   return opcoes.map((iso, i) => `${NUM[i]} ${rotuloOpcao(iso)}`).join('\n');
 }
 
-function abertura(nome) {
+function abertura(nome, tipo = 'padrao') {
   const n = primeiroNome(nome);
+  if (tipo === 'pr') {
+    // Primeira mensagem para quem comprou o Protocolo Raiz e preencheu o
+    // formulário: é o agente que puxa a conversa, então se apresenta.
+    return `Oi${n ? `, ${n}` : ''}! Tudo bem? Aqui é da Table Clinic 🌿 Recebemos o seu formulário do Protocolo Raiz, obrigada! `
+      + 'O próximo passo é a sua pré-consulta: uma conversa por vídeo com a Elena, nutricionista da nossa equipe, e já consigo deixar marcada por aqui.';
+  }
   return `Que bom${n ? `, ${n}` : ''}! Já consigo deixar sua pré-consulta marcada por aqui mesmo. `
     + 'Ela é por vídeo, com a Elena, nutricionista da nossa equipe.';
 }
@@ -26,7 +32,7 @@ function abertura(nome) {
  * Antes de olhar a agenda: pergunta o dia da semana e o turno (regra do
  * Felipe, 15/12). Se a lead já disse um dos dois, pergunta só o que falta.
  */
-export function textoPedePreferencia({ nome, preferencias = {} }) {
+export function textoPedePreferencia({ nome, preferencias = {}, tipoAbertura = 'padrao' }) {
   const temDia = (preferencias.dias || []).length > 0;
   const temTurno = (preferencias.turnos || []).length > 0;
   const pergunta = temTurno && !temDia
@@ -34,7 +40,7 @@ export function textoPedePreferencia({ nome, preferencias = {} }) {
     : temDia && !temTurno
       ? 'E qual turno fica melhor pra você: manhã, tarde ou noite?'
       : 'Qual dia da semana e qual turno (manhã, tarde ou noite) ficam melhores pra você?';
-  return [abertura(nome), '', pergunta].join('\n');
+  return [abertura(nome, tipoAbertura), '', pergunta].join('\n');
 }
 
 /** Segunda tentativa, quando a resposta não trouxe dia nem turno. */
@@ -44,14 +50,14 @@ export const TEXTO_PEDE_PREFERENCIA_DE_NOVO = 'Me diz só o dia da semana e o tu
  * Oferta de horários. Quando a pergunta de dia/turno já foi feita, não repete
  * a apresentação (jaApresentou).
  */
-export function textoOferta({ nome, opcoes, casouPreferencia = true, temPreferencia = true, jaApresentou = false }) {
+export function textoOferta({ nome, opcoes, casouPreferencia = true, temPreferencia = true, jaApresentou = false, tipoAbertura = 'padrao' }) {
   const intro = !temPreferencia
     ? 'Estes são os próximos horários da Elena:'
     : casouPreferencia
       ? 'No período que você comentou, a Elena tem estes horários:'
       : 'No período que você comentou a agenda da Elena já está cheia, mas tenho estes horários:';
   return [
-    ...(jaApresentou ? [] : [abertura(nome), '']),
+    ...(jaApresentou ? [] : [abertura(nome, tipoAbertura), '']),
     intro,
     listaOpcoes(opcoes),
     '',

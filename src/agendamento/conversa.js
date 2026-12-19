@@ -65,6 +65,9 @@ export function resetAgendamentoTestDependencies() { dep = { ...producao }; }
 
 export function agendamentoAtivo() { return agendamentoDiretoLigado(dep.env()); }
 
+/** Relógio do módulo (trocável nos testes). */
+export function agoraAgendamento() { return dep.agora(); }
+
 /** Esta lead está no meio de um agendamento? (decide a rota da resposta) */
 export async function temAgendamento(phone) {
   if (!agendamentoAtivo()) return false;
@@ -145,10 +148,10 @@ async function buscarOpcoes(estado, { excluir = [] } = {}) {
  * @param {object} p.dadosLead        { source, origin, email }
  * @returns {Promise<{ok:boolean, ofertou?:boolean, humano?:boolean}>}
  */
-export async function iniciarAgendamento({ phone, canal = 'inbound', nome = null, preferencias = {}, dadosLead = {} }) {
+export async function iniciarAgendamento({ phone, canal = 'inbound', nome = null, preferencias = {}, dadosLead = {}, tipoAbertura = 'padrao' }) {
   const prefs = { dias: [...(preferencias?.dias || [])], turnos: [...(preferencias?.turnos || [])] };
   const estado = {
-    etapa: 'oferta', canal, nome, preferencias: prefs, dadosLead,
+    etapa: 'oferta', canal, nome, preferencias: prefs, dadosLead, tipoAbertura,
     opcoes: [], oferecidos: [], rodadas: 0, indefinidas: 0,
     iniciadoEm: dep.agora().toISOString(),
   };
@@ -158,7 +161,7 @@ export async function iniciarAgendamento({ phone, canal = 'inbound', nome = null
     estado.etapa = 'preferencia';
     registrar(estado, phone, 'pediu_preferencia', { tinha: prefs });
     await dep.salvarEstado(phone, estado);
-    await falar(estado, phone, T.textoPedePreferencia({ nome, preferencias: prefs }));
+    await falar(estado, phone, T.textoPedePreferencia({ nome, preferencias: prefs, tipoAbertura }));
     await dep.salvarEstado(phone, estado);
     console.log(`📅 [agendamento] ${phone}: perguntou dia e turno (${canal})`);
     return { ok: true, perguntouPreferencia: true };
@@ -195,6 +198,7 @@ async function ofertar(estado, phone, { jaApresentou = false } = {}) {
   await falar(estado, phone, T.textoOferta({
     nome: estado.nome, opcoes: busca.opcoes, casouPreferencia: busca.casou,
     temPreferencia: !!((p.dias || []).length || (p.turnos || []).length), jaApresentou,
+    tipoAbertura: estado.tipoAbertura || 'padrao',
   }));
   await dep.salvarEstado(phone, estado);
   registrar(estado, phone, 'ofertou', {

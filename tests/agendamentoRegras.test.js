@@ -15,13 +15,14 @@ const { montarPedido } = await import('../src/agendamento/classificador.js');
 
 const brt = (ymd, hm) => new Date(`${ymd}T${hm}:00-03:00`).toISOString();
 
-test('flag: só liga com AGENDAMENTO_DIRETO=true; confirmação segue a flag', () => {
-  assert.equal(R.agendamentoDiretoLigado({}), false);
+test('flag: ligado por padrão, só AGENDAMENTO_DIRETO=false desliga; confirmação segue a flag', () => {
+  assert.equal(R.agendamentoDiretoLigado({}), true);
   assert.equal(R.agendamentoDiretoLigado({ AGENDAMENTO_DIRETO: 'TRUE' }), true);
-  assert.equal(R.agendamentoDiretoLigado({ AGENDAMENTO_DIRETO: '1' }), false);
+  assert.equal(R.agendamentoDiretoLigado({ AGENDAMENTO_DIRETO: 'False' }), false);
   assert.equal(R.confirmacaoLigada({ AGENDAMENTO_DIRETO: 'true' }), true);
   assert.equal(R.confirmacaoLigada({ AGENDAMENTO_DIRETO: 'true', AGENDAMENTO_CONFIRMACAO: 'false' }), false);
-  assert.equal(R.confirmacaoLigada({ AGENDAMENTO_CONFIRMACAO: 'true' }), false);
+  assert.equal(R.confirmacaoLigada({ AGENDAMENTO_DIRETO: 'false', AGENDAMENTO_CONFIRMACAO: 'true' }), false);
+  assert.equal(R.confirmacaoLigada({}), true);
 });
 
 test('recesso da Karina: 19/12 a 10/01 (volta em 11/01), em horário de Brasília', () => {

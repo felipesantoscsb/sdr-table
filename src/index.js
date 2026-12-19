@@ -1,5 +1,6 @@
 // src/index.js
 
+import { handleIniciarAgendamento } from './agendamento/webhook.js';
 import express from 'express';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
@@ -79,6 +80,7 @@ app.post('/webhook/ticto', handleTicto);
 app.post('/webhook/quiz-cadence/cancel', handleQuizCadenceCancel);
 // Ruptura no número oficial: o Hub encaminha quem respondeu ao disparo.
 app.post('/webhook/ruptura-oficial', handleRupturaOficial);
+app.post('/webhook/agendamento/iniciar', handleIniciarAgendamento);
 app.post('/webhook/evelyn-page-event',async(req,res)=>{const {slug,event_type}=req.body||{};const allowed=['evelyn_journey_opened','evelyn_journey_radar_viewed','evelyn_journey_90days_viewed','evelyn_journey_evelyn_viewed','evelyn_journey_investment_viewed','evelyn_journey_checkout_clicked'];if(!/^evelyn-[0-9a-f-]{36}$/.test(String(slug))||!allowed.includes(event_type))return res.status(400).json({ok:false});const meta=await getEvelynJourneyMeta(slug);if(!meta)return res.status(404).json({ok:false});res.json({ok:true});registrarEventoEvelyn({eventId:`${slug}:${event_type}`,eventType:event_type,phone:meta.phone,leadData:meta.leadData,payload:{journey_url:`${config.evelyn.journeyBaseUrl.replace(/\/$/,'')}/evelyn/${slug}`}}).catch(()=>{});});
 app.get('/evelyn/exemplo',(req,res)=>res.redirect('/evelyn/exemplo/emocional'));
 app.get('/evelyn/exemplo/:perfil',(req,res)=>{const allowed=new Set(['emocional','restricao','rotina']);if(!allowed.has(req.params.perfil))return res.status(404).send('Exemplo não encontrado');res.sendFile(join(__dirname,`../public/evelyn-exemplos/${req.params.perfil}.html`));});

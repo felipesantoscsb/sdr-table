@@ -9,8 +9,10 @@
 export const BRT_OFFSET_MS = -3 * 60 * 60 * 1000;
 
 /** Liga o agendamento direto (oferta de horários no lugar do handoff de agenda). */
+// Ligado no código desde 19/12/2026 (decisão do Felipe, recesso da Karina).
+// AGENDAMENTO_DIRETO=false desliga e volta ao handoff normal para a Karina.
 export function agendamentoDiretoLigado(env = process.env) {
-  return String(env.AGENDAMENTO_DIRETO ?? '').trim().toLowerCase() === 'true';
+  return String(env.AGENDAMENTO_DIRETO ?? '').trim().toLowerCase() !== 'false';
 }
 
 /** Confirmação da véspera: segue o agendamento direto, salvo AGENDAMENTO_CONFIRMACAO=false. */
