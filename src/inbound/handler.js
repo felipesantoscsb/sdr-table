@@ -35,6 +35,8 @@ import { registrar as registrarEtapa } from './funil.js';
 import { limparPaginaPendente } from './paginaResgate.js';
 import { acompanharFollowupEvelyn } from './followupEvelyn.js';
 import { notifyInbound, notifyInboundNova } from '../zapi/sender.js';
+import { agendamentoAtivo, iniciarAgendamento } from '../agendamento/conversa.js';
+import { preferenciasDoInbound } from '../agendamento/regras.js';
 import {
   garantirLeadCaptacaoNoHub, migrarParaPreConsulta,
   verificarElegibilidadeContatoSdr, bloqueioDefinitivoSdr,
@@ -163,17 +165,7 @@ async function executarHandoff({ phone, nome, origem, r, campos, textoDaLead = '
   // Evelyn" ou "fora do roteiro" não é lead pronta para a agenda, e mover o
   // card nesses casos sujaria a pipeline com pré-consulta que não existe.
   if (r.handoffMotivo === 'pronta_para_agendar') {
-    migrarParaPreConsulta({
-      leadData: campos,
-      phone,
-      turno: campos.disponibilidadeTexto,
-      briefing: [
-        r.sdrBriefing,
-        campos.disponibilidadeTexto ? `Disponibilidade: ${campos.disponibilidadeTexto}` : null,
-        extraBriefing,
-        'Lead do inbound WhatsApp. A Karina agenda a partir de outro número; a lead já foi avisada disso.',
-      ].filter(Boolean).join('\n'),
-    }).catch(err => console.error('[inbound] erro ao migrar card:', err.message));
+    migrarCardParaAgenda({ phone, r, campos, extraBriefing });
   }
 
   registrarEtapa({
@@ -189,6 +181,46 @@ async function executarHandoff({ phone, nome, origem, r, campos, textoDaLead = '
     console.log(`💰 [consulta-evelyn] venda informada por ${phone}`);
   }
   console.log(`🟢 [inbound] handoff ${r.handoffMotivo} para ${phone}`);
+}
+
+function migrarCardParaAgenda({ phone, r, campos, extraBriefing = null, direto = false }) {
+  return migrarParaPreConsulta({
+    leadData: campos,
+    phone,
+    turno: campos.disponibilidadeTexto,
+    briefing: [
+      r.sdrBriefing,
+      campos.disponibilidadeTexto ? `Disponibilidade: ${campos.disponibilidadeTexto}` : null,
+      extraBriefing,
+      direto
+        ? 'Lead do inbound WhatsApp. O agente oferece os horários da Elena e marca direto na conversa (agendamento direto).'
+        : 'Lead do inbound WhatsApp. A Karina agenda a partir de outro número; a lead já foi avisada disso.',
+    ].filter(Boolean).join('\n'),
+  }).catch(err => console.error('[inbound] erro ao migrar card:', err.message));
+}
+
+/**
+ * Agendamento direto (AGENDAMENTO_DIRETO=true): no lugar do aviso à Karina, o
+ * agente oferece os horários da Elena e marca na conversa. O card vai para
+ * pré-consulta igual (com o briefing completo, que alimenta a jornada) e a
+ * etapa "handoff" do funil continua sendo carimbada: é a lead chegando na
+ * agenda, que é o que ela mede.
+ */
+async function agendarDireto({ phone, nome, origem, r, campos, extraBriefing = null }) {
+  registrarEtapa({
+    phone, tipo: 'handoff', source: `inbound_${origem}`,
+    nome, score: r.score, motivo: r.handoffMotivo,
+  });
+  // O card precisa existir em pré-consulta ANTES de a lead escolher o horário
+  // (a reserva só marca a data nele). Aguarda, mas falha não impede a oferta:
+  // a reserva também sabe criar o card.
+  await migrarCardParaAgenda({ phone, r, campos, extraBriefing, direto: true });
+  await iniciarAgendamento({
+    phone, canal: 'inbound', nome,
+    preferencias: preferenciasDoInbound(r.disponibilidade || {}),
+    dadosLead: { source: `inbound_${origem || 'direto'}`, origin: 'WhatsApp direto' },
+  });
+  console.log(`📅 [inbound] agendamento direto iniciado para ${phone}`);
 }
 
 // Quem marcou só "Ainda não tentei nada" recebe o Protocolo Raiz como primeiro
@@ -616,13 +648,27 @@ export async function conduzirInbound({ phone, mensagem, history = [], temImagem
     return r;
   }
 
-  if (r.leadMessage) {
+  // Agendamento direto: a mensagem de handoff do modelo ("a Karina te chama
+  // de outro número") não sai; quem fala é a oferta de horários.
+  const agendaDireta = r.handoff && r.handoffMotivo === 'pronta_para_agendar' && agendamentoAtivo();
+
+  if (r.leadMessage && !agendaDireta) {
     const envio = await enviarComGuarda(phone, r.leadMessage, {
       nome, origem: estado.origem, qualificacao: r.qualificacao,
       disponibilidade: r.disponibilidade, score: r.score, tier: r.tier,
     });
     if (!envio.enviado) return { ...r, barradoPelaGuarda: true };
     await addMessage(phone, 'assistant', r.leadMessage).catch(() => {});
+  }
+
+  if (agendaDireta) {
+    await agendarDireto({
+      phone, nome, origem: estado.origem, r, campos,
+      extraBriefing: estado.pagina
+        ? [`Veio pela página de perguntas da bio${estado.resgatePagina ? ' (não mandou a mensagem; o agente chamou primeiro)' : ''}.`, estado.respostasPagina].filter(Boolean).join('\n')
+        : null,
+    });
+    return { ...r, agendamentoDireto: true };
   }
 
   if (r.handoff) {

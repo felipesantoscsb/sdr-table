@@ -18,6 +18,8 @@ import { scheduleEvelynJourney } from '../evelyn/delivery.js';
 import crypto from 'crypto';
 import { getParticipant, handleCampanhaReply } from '../campanha/handler.js';
 import { config } from '../../config/index.js';
+import { agendamentoAtivo, temAgendamento, iniciarAgendamento, conduzirAgendamento } from '../agendamento/conversa.js';
+import { preferenciasDoTexto } from '../agendamento/regras.js';
 
 import { dentroDoHorario, podeResponderAgora } from '../horario.js';
 // Frase que ativa leads pós-quiz via WhatsApp direto
@@ -134,6 +136,15 @@ export async function handleZapiMessage(req, res) {
     // conduz daqui em diante é a conversa.
     cancelQuizCadence(phone, 'respondeu').catch(err =>
       console.warn(`[quiz-cadence] cancelamento por resposta falhou: ${err.message}`));
+
+    // Agendamento direto em curso (escolha de horário, confirmação da véspera,
+    // remarcação): vem antes de tudo, inclusive de "não é lead ativa" e do
+    // handoff — a confirmação também vai para quem a Karina agendou à mão.
+    if (await temAgendamento(phone)) {
+      console.log(`📅 Resposta de agendamento direto: ${phone}`);
+      aggregate(phone, messageText, processarAgendamento, `agenda:${phone}`);
+      return;
+    }
 
     // Resposta a campanha sazonal (ex.: Lista VIP Evelyn Liu) tem prioridade:
     // interrompe qualquer automação para este número e nunca cai no fluxo do
@@ -283,6 +294,17 @@ async function handleSdrConsultivo(pergunta) {
   }
 }
 
+async function processarAgendamento(phone, combinedMessage) {
+  try {
+    const r = await conduzirAgendamento({ phone, mensagem: combinedMessage });
+    if (!r.tratado && await isActiveLead(phone) && !await isHandedOff(phone)) {
+      await processAggregatedMessages(phone, combinedMessage);
+    }
+  } catch (err) {
+    console.error(`❌ Erro no agendamento direto de ${phone}:`, err.message);
+  }
+}
+
 async function processAggregatedMessages(phone, combinedMessage) {
   console.log(`⚡ Processando mensagens de ${phone}`);
 
@@ -377,6 +399,25 @@ async function processAggregatedMessages(phone, combinedMessage) {
       console.log(`🚨 Red flag detectado para ${phone}`);
       await setHandedOff(phone);
       await notifySDRRedflag(leadData, result.redflagMotivo);
+      return;
+    }
+
+    // Agendamento direto: no lugar do "a Karina vai te chamar", o agente
+    // oferece os horários da Elena e marca na conversa. Retomada (reativação)
+    // continua com a Karina: essa lead já tem card e história.
+    if (result.handoff && mode !== 'reativacao' && agendamentoAtivo()) {
+      const handoffBriefing = await generateHandoffBriefing(leadData, await getHistory(phone), result.handoffTurno)
+        .catch(() => null);
+      // O card vai para pré-consulta antes da escolha do horário, com o
+      // briefing completo (é dele que sai a jornada).
+      await migrarParaPreConsulta({ leadData, phone, turno: result.handoffTurno, briefing: handoffBriefing })
+        .catch(err => console.error('[hub] erro ao migrar card no agendamento direto:', err.message));
+      await iniciarAgendamento({
+        phone, canal: 'sdr', nome: leadData?.nome || null,
+        preferencias: preferenciasDoTexto(result.handoffTurno || ''),
+        dadosLead: { source: leadData?.source || null, origin: leadData?.origin || null, email: leadData?.email || null },
+      });
+      console.log(`📅 Agendamento direto iniciado para ${phone}`);
       return;
     }
 
